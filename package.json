@@ -1,0 +1,12 @@
+{
+  "name": "fuseline",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Fuseline, a round-based tactical shooter for the browser",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

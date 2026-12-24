@@ -1,0 +1,13 @@
+# How Coditas Lab builds and runs Fuseline.
+version: 1
+name: csgo                    # the address: https://csgo.coditas.net
+runtime: node22
+
+build:
+  install: npm ci             # nothing to install (no dependencies), but the lab needs an install step
+
+services:
+  web:
+    start: node server.js     # serves the game's own files and /health, nothing else
+    port: 3000
+    healthcheck: /health

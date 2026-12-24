@@ -53,4 +53,8 @@ Keys, sensitivity, crosshair, picture quality and sound can be changed in Settin
 | `js/audio.js` | Every sound, made in code |
 | `js/ui.js`, `js/main.js` | Menus, heads-up display, input and the main loop |
 
+## Deploy
+
+`lab.yml` tells Coditas Lab how to run the game at https://csgo.coditas.net. `server.js` is a small server with no dependencies: it serves the game's own files and `/health`. To run the same thing locally, use `npm start` and open http://localhost:3000.
+
 Fuseline is an original game. Its name, teams, weapons, maps, art and sound were made for it, and it is not connected to any other game.
