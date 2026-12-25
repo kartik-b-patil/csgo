@@ -1,0 +1,318 @@
+/* One online match, run on the server with the game's own rules.
+
+   Everybody sends their controls, one set for every step of the match (64 a second). The match acts on them in the
+   order they were made and sends everybody the state of the match 32 times a second. Nothing a browser says about
+   positions, hits or money is believed; it can only press keys.
+
+   Controls arrive unevenly, so each person's body keeps its own time: it moves on by exactly one step for each set,
+   and may run a few steps behind the match until the rest arrive. That way the person's own screen, which does not
+   wait for the server, works out the very same movement and the very same shots. */
+'use strict';
+const FL = require('./engine.js');
+const { Sim, Brains, Wire, DT, clamp } = FL;
+
+const REACH = 32;          // the furthest back a shot is judged, in steps: half a second
+const PAST = 64;           // steps of positions kept for that
+const LINE = 4;            // inputs allowed to wait in line without steps to spend them on; more would feel slow
+const SAVED = 24;          // steps a body can be behind the match, to catch up on after a hiccup of the connection
+const RUSH = 3;            // inputs acted on in one step while catching up
+const ASKS = 12;           // requests taken with one input: more than anyone can click
+const COAST = 16;          // steps a body stands frozen without inputs before it stops and falls by itself
+const AWAY = 64 * 20;      // steps without inputs before a bot takes the controls
+const CLOGGED = 96 * 1024; // bytes still unsent to a slow connection: skip updates until it catches up
+
+/* A person's own browser has shown these already, so they are not sent back to them. */
+const SHOWN = new Set(['step', 'jump', 'land', 'draw', 'scope', 'pin', 'toss', 'throw', 'dry', 'reload', 'shell', 'rack',
+  'shot', 'slash', 'plantStart', 'plantStop', 'cutStart', 'cutStop', 'freeStart', 'buy']);
+const TALLY = ['k', 'd', 'a', 'hs', 'mvp', 'pts', 'dealt'];
+const STILL = { f: 0, s: 0, jump: 0, duck: 0, walk: 0, fire: 0, alt: 0, reload: 0, use: 0, slot: 0 };
+
+const world = new Wire.Pen(8192);
+const page = new Wire.Pen(1 << 18);
+
+class Match extends Sim {
+  /* settings: { map, mode, rounds, length, skill, ff } */
+  constructor(settings, seed = Math.floor(Math.random() * 1e9)) {
+    const { def, k, nav } = FL.buildMap(settings.map);
+    super({ def, k, nav: nav.twin() }, { ...settings, size: 5, human: false, freeze: 12, seed });
+    new Brains(this);
+    this.people = new Set();
+    this.behind = 0;  // seconds the body being moved is behind the match
+    this.late = null; // damage held back while a shot is being judged in the past
+    this.ids = 0;
+    for (const p of this.players) {
+      Object.assign(p, { net: null, person: false, pic: '', lag: null, bots: p.name, past: new Float64Array(PAST * 6), noted: 0 });
+    }
+  }
+
+  /* ---------- who plays which seat ---------- */
+
+  /* A person takes seat i. A bot plays it until their browser is ready. */
+  sit(i, user) {
+    const p = this.players[i];
+    const h = { user, seat: p, body: p, post: null, load: null, awake: false, queue: [], due: [], owed: 0, least: 99,
+      line: 99, ack: 0, life: 0, view: 0, hush: 0, orders: 0, seen: {}, news: [] };
+    if (p.net) this.release(p); // someone who had carried on as this bot goes back to their own seat
+    for (const f of TALLY) p[f] = 0;
+    p.person = true;
+    p.name = user.name;
+    p.pic = user.photo || '';
+    this.people.add(h);
+    return h;
+  }
+  /* post(bytes) sends to the person; load() says how many bytes are still waiting to go. */
+  connect(h, post, load) {
+    Object.assign(h, { post, load, seen: {}, news: [], queue: [], due: [], ack: 0 });
+    this.wake(h);
+  }
+  disconnect(h) {
+    h.post = null;
+    this.rest(h);
+  }
+  /* The person leaves for good: the seat is a bot's again, name and all. */
+  leave(h) {
+    this.disconnect(h);
+    const p = h.seat;
+    p.person = false;
+    p.name = p.bots;
+    p.pic = '';
+    p.lag = null;
+    this.people.delete(h);
+  }
+  wake(h) {
+    if (h.awake) return;
+    const p = h.seat;
+    p.own = p.human = true;
+    p.bot = p.parked = null;
+    p.cmd = { ...STILL, yaw: p.yaw, pitch: p.pitch };
+    p.net = h;
+    Object.assign(h, { awake: true, body: p, owed: 0, least: 99, line: 99, hush: 0, life: h.life + 1 });
+  }
+  rest(h) {
+    if (!h.awake) return;
+    if (h.body !== h.seat) this.release(h.body);
+    const p = h.seat;
+    h.awake = false;
+    h.queue = [];
+    h.due = [];
+    h.life++;
+    p.net = null;
+    p.own = p.human = false;
+    if (p.act) this.cancel(p);
+    p.pin = null;
+    p.cmd = { ...STILL, yaw: p.yaw, pitch: p.pitch };
+    this.brains.adopt(p);
+  }
+  /* After dying, a person can carry on as a bot of their squad, but not as another person. */
+  takeover(me, p) {
+    const h = me.net;
+    if (!h || !p || p.person || !super.takeover(me, p)) return false;
+    me.net = null;
+    p.net = h;
+    h.body = p;
+    h.life++;
+    return true;
+  }
+  release(p) {
+    const h = p.net;
+    if (h && h.seat !== p) {
+      p.net = null;
+      h.seat.net = h;
+      h.seat.human = true;
+      h.body = h.seat;
+      h.life++;
+    }
+    super.release(p);
+    const q = this.brains.squads[p.team];
+    if (q.order && q.order.p === p) { q.order = null; q.regroup(); } // the squad was following this body
+  }
+  place(p, ...where) {
+    super.place(p, ...where);
+    if (p.net) p.net.life++; // inputs made before this belong to the old life
+  }
+
+  /* ---------- inputs ---------- */
+
+  receive(h, bytes) {
+    for (const c of Wire.readInputs(bytes)) if (c.seq > h.ack && (!h.queue.length || c.seq > h.queue.at(-1).seq)) h.queue.push(c);
+    if (h.queue.length > 400) h.queue.splice(0, h.queue.length - 400);
+  }
+  /* The inputs to act on in this step. owed is how many steps the body is behind the match. */
+  feed(h) {
+    const Q = h.queue;
+    if (!h.awake) {
+      if (h.post && Q.length) { h.ack = Q.at(-1).seq; h.queue = []; this.wake(h); }
+      return;
+    }
+    const use = c => { h.owed--; h.due.push([c, h.owed]); };
+    if (h.owed < SAVED) h.owed++;
+    while (Q.length > h.owed + LINE) h.ack = Q.shift().seq;
+    h.hush++;
+    for (let n = Math.min(RUSH, h.owed, Q.length); n > 0; n--) { h.ack = Q[0].seq; h.hush = 0; use(Q.shift()); }
+    if (h.hush > COAST) use({ ...STILL, yaw: h.body.yaw, pitch: h.body.pitch, view: this.n, life: h.life & 255 });
+    if (h.hush > AWAY) return this.rest(h);
+    /* Steps that stay owed, or inputs that stay in line, are not coming back: let them go, once a second. */
+    h.least = Math.min(h.least, h.owed);
+    h.line = Math.min(h.line, Q.length);
+    if (this.n % 64 === 0) {
+      h.owed -= h.least;
+      for (; h.line > 1; h.line--) h.ack = Q.shift().seq;
+      h.least = h.line = 99;
+    }
+    if (!h.body.alive) for (const [c] of h.due.splice(0)) this.grant(h, c);
+  }
+  /* What a person asked for besides moving and shooting. */
+  grant(h, c) { if (c.life === (h.life & 255)) for (const [k, v] of (c.asks || []).slice(0, ASKS)) this.ask(h.body, k, v); }
+  ask(p, k, v) {
+    if (k === 'order') { // orders make the bots plan again, which is a lot of work: not too many in a row
+      if (this.t < p.net.orders) return false;
+      p.net.orders = this.t + 0.4;
+    }
+    return super.ask(p, k, v);
+  }
+  tickPlayer(p) {
+    const h = p.net, now = this.t;
+    if (!h) return super.tickPlayer(p);
+    for (const [c, owed] of h.due.splice(0)) {
+      this.behind = owed * DT;
+      this.t = now - this.behind;
+      if (p.alive && p.net === h && c.life === (h.life & 255)) {
+        this.grant(h, c);
+        h.view = c.view;
+        p.cmd = c;
+        if (p.alive && p.item) super.tickPlayer(p);
+      }
+      this.note(p, this.n - owed);
+    }
+    this.behind = 0;
+    this.t = now;
+  }
+
+  /* What a person does to the match happens at the time of the match, not at theirs. */
+  worldly(f) {
+    const { t, behind } = this;
+    this.t += behind;
+    this.behind = 0;
+    try { f(); } finally { this.t = t; this.behind = behind; }
+  }
+  emit(t, o) { return Object.assign(super.emit(t, o), { at: this.n - Math.round(this.behind / DT) }); }
+  after(s, f) { super.after(s + this.behind, f); }
+  endRound(...a) { this.worldly(() => super.endRound(...a)); }
+  addDrop(...a) { const d = super.addDrop(...a); d.t += this.behind; return d; }
+  toss(...a) { super.toss(...a); this.shells.at(-1).t += this.behind; }
+  plant(...a) {
+    super.plant(...a);
+    for (const k of ['t0', 'end', 'beep']) this.charge[k] += this.behind;
+    this.phaseEnd = this.charge.end;
+  }
+  hurt(p, ...hit) {
+    if (this.late) return this.late.push([p, ...hit]);
+    const slow = p.slowT;
+    this.worldly(() => super.hurt(p, ...hit));
+    if (p.net && p.slowT !== slow) p.slowT -= p.net.owed * DT; // how long it slows them is counted in their time
+  }
+
+  /* ---------- shots, judged by what the shooter saw ---------- */
+
+  bullet(p, ...shot) { return p.net ? this.back(p.net, () => super.bullet(p, ...shot)) : super.bullet(p, ...shot); }
+  slash(p, ...cut) { return p.net ? this.back(p.net, () => super.slash(p, ...cut)) : super.slash(p, ...cut); }
+  /* Where this body was at step k of its own time. */
+  note(p, k) {
+    const row = [p.x, p.y, p.z, p.duck, p.yaw, p.alive ? 1 : 0];
+    for (let i = Math.min(k, Math.max(p.noted + 1, k - PAST + 1)); i <= k; i++) p.past.set(row, (i & (PAST - 1)) * 6);
+    p.noted = k;
+  }
+  /* Put everyone where this person saw them, run f, and put them back. */
+  back(h, f) {
+    const view = clamp(h.view, this.n - REACH, this.n), now = [];
+    for (const q of this.players) {
+      if (q === h.body) continue;
+      now.push([q, q.x, q.y, q.z, q.duck, q.yaw]);
+      const i = (Math.min(view, q.noted) & (PAST - 1)) * 6, L = q.past;
+      Object.assign(q, { x: L[i], y: L[i + 1], z: L[i + 2], duck: L[i + 3], yaw: L[i + 4] });
+      if (!L[i + 5]) q.y = -500; // they had not come back yet
+    }
+    this.late = [];
+    let out;
+    try { out = f(); } finally { for (const [q, x, y, z, duck, yaw] of now) Object.assign(q, { x, y, z, duck, yaw }); }
+    const late = this.late;
+    this.late = null;
+    for (const hit of late) this.hurt(...hit);
+    return out;
+  }
+
+  /* ---------- one step ---------- */
+
+  step() {
+    for (const h of this.people) this.feed(h);
+    super.step();
+    for (const p of this.players) this.note(p, this.n - (p.net ? p.net.owed : 0));
+    for (const L of [this.shells, this.smokes, this.fires]) for (const q of L) q.id ??= ++this.ids;
+    this.report();
+    if (this.n % 2 === 0) this.send();
+  }
+  /* What happened in this step, for everyone it concerns. */
+  report() {
+    for (const e of this.ev.splice(0)) {
+      if (e.t === 'matchEnd') this.ends = this.t + 8;
+      const text = JSON.stringify(Wire.packEvent(e, this));
+      for (const h of this.people) {
+        if (!h.post) continue;
+        if (h.awake && e.p === h.body && SHOWN.has(e.t)) continue;
+        if (e.t === 'radio' && e.p.team !== h.seat.team) continue;
+        h.news.push(text);
+      }
+    }
+  }
+  send() {
+    if (!this.people.size) return;
+    world.i = 0;
+    Wire.putWorld(world, this);
+    const common = world.a.subarray(0, world.i), parts = Wire.packParts(this);
+    for (const h of this.people) {
+      if (!h.post) continue;
+      if (h.load() > CLOGGED) { if (h.news.length > 2000) h.news.splice(0, 1000); continue; }
+      page.a.set(common, 0);
+      page.i = common.length;
+      Wire.putOwn(page, this, h);
+      const changed = [];
+      for (const k in parts) {
+        if (h.seen[k] === parts[k] || (k[0] === 'm' && +k[1] !== h.seat.squad)) continue;
+        h.seen[k] = parts[k];
+        changed.push(`"${k}":${parts[k]}`);
+      }
+      if (h.news.length) changed.push(`"e":[${h.news.splice(0).join()}]`);
+      if (changed.length) page.text(`{${changed.join()}}`);
+      h.post(page.bytes());
+    }
+  }
+  get finished() { return this.over && this.t > this.ends; }
+}
+
+/* ---------- one clock for every match ---------- */
+
+const running = new Map(); // match -> what to do when it is over, or has failed
+let zero = 0, done = 0, timer = null;
+
+function tick() {
+  let due = Math.floor((performance.now() - zero) / (DT * 1000)) - done;
+  if (due > 16) { done += due - 1; due = 1; } // the machine was busy: carry on from here, do not rush
+  for (; due > 0; due--) {
+    done++;
+    for (const [match, then] of running) {
+      let fault = null;
+      try { match.step(); } catch (e) { fault = e; }
+      if (fault || match.finished) { running.delete(match); then(fault); }
+    }
+  }
+  timer = running.size ? setTimeout(tick, Math.max(0, zero + (done + 1) * DT * 1000 - performance.now())) : null;
+}
+/* Start a match. then(fault) is called once, when it is over. */
+function run(match, then) {
+  try { match.start(); } catch (e) { return then(e); }
+  running.set(match, then);
+  if (!timer) { zero = performance.now(); done = 0; timer = setTimeout(tick, 0); }
+}
+function stop(match) { running.delete(match); }
+
+module.exports = { Match, run, stop, running };

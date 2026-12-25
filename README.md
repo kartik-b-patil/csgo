@@ -1,16 +1,50 @@
 # Fuseline
 
-A round-based tactical shooter that runs in the browser, written in plain HTML, CSS and JavaScript. No libraries and no build step. You play against bots.
+A round-based tactical shooter that runs in the browser, written in plain HTML, CSS and JavaScript. There is no build step, and the game itself uses no libraries. You play against bots, or with friends: up to ten people in one match, with bots in the empty seats.
 
 ## Play
 
-Open `index.html` in Chrome, or serve the folder and open http://localhost:8000:
+Against bots, open `index.html` in Chrome. Nothing else is needed.
+
+To play with friends, or to work on the game, run its server and open http://localhost:3000:
 
 ```bash
-python3 -m http.server 8000
+npm install
+npm run dev
 ```
 
 It needs WebGL2. Touch screens get on-screen controls, though a mouse and keyboard are better.
+
+## Play with friends
+
+1. Choose **Play with friends**, sign in with your Coditas account and create a room.
+2. Send the link to your friends. Whoever opens it and signs in is in the room, on the side with fewer people.
+3. The host picks the mode, map, bots and length, and starts the match. Bots take the empty seats.
+
+People can join while a match is running. A dropped connection or a reload leads back to the same seat within a minute, and a bot plays for them meanwhile. Rooms live in the server's memory, so a deploy or a restart ends them.
+
+The server saves nothing about anyone. People in a room see each other's first name, the first letter of the last name and the Google picture. These travel in a signed cookie that lasts 30 days.
+
+### Set up sign-in
+
+People sign in with [Potato](https://potato.coditas.org/docs/auth), Coditas' login service. It lets in anyone with a `@coditas.com` Google account, and nobody else. Without it the game runs against bots only.
+
+1. Sign in at https://potato.coditas.org and register an application called `Fuseline`. A **Non-Production** one is for your own machine and the test copy, and gets its client ID and secret at once. The live game needs a **Production** one, which a Potato admin has to approve first.
+2. Add the callback URLs. For your own machine and the test copy these are `http://localhost:3000/auth/callback` and `https://csgo-uat.coditas.net/auth/callback`, and for the live game `https://csgo.coditas.net/auth/callback`.
+3. Save the client ID and the client secret when they appear. Potato shows the secret only once.
+
+For the live game and the test copy, set both values in the lab. On your own machine, put them in a file called `.env` next to `server.js`; git ignores it:
+
+```
+POTATO_CLIENT_ID=
+POTATO_CLIENT_SECRET=
+```
+
+| Setting | What it does |
+| --- | --- |
+| `POTATO_CLIENT_ID`, `POTATO_CLIENT_SECRET` | Turn on signing in, and with it playing online |
+| `DEV_SIGN_IN=1` | Also lets people in with only a name, for trying things out. `npm run dev` sets it; on the lab it does nothing. |
+| `PORT` | The port, 3000 unless set |
 
 ## Modes
 
@@ -52,9 +86,18 @@ Keys, sensitivity, crosshair, picture quality and sound can be changed in Settin
 | `js/models.js`, `js/actors.js`, `js/fx.js` | Weapon and character models, animation, smoke and fire |
 | `js/audio.js` | Every sound, made in code |
 | `js/ui.js`, `js/main.js` | Menus, heads-up display, input and the main loop |
+| `js/rules.js` | The modes and match lengths, shared by the menus and the server |
+| `js/net.js`, `js/lobby.js` | Signing in, the connection, and the room screens |
+| `js/wire.js`, `js/mirror.js` | The messages of an online match, and the browser's copy of it |
+| `server.js`, `server/` | The server: files, sign-in, rooms and the matches, which run on the game's own rules |
+| `tests/` | Tests for the server: `npm test` |
+
+In an online match the server decides everything: browsers only send which keys are pressed. Your own movement and shots are shown at once and corrected if the server disagrees, and a shot is judged by what the shooter saw.
 
 ## Deploy
 
-`lab.yml` tells Coditas Lab how to run the game at https://csgo.coditas.net. `server.js` is a small server with no dependencies: it serves the game's own files and `/health`. To run the same thing locally, use `npm start` and open http://localhost:3000.
+`lab.yml` tells Coditas Lab how to run the game at https://csgo.coditas.net. `lab.uat.yml` adds a test copy at https://csgo-uat.coditas.net, which runs the `uat` branch. Set `POTATO_CLIENT_ID` and `POTATO_CLIENT_SECRET` in the lab for each of them first: they do not deploy without them.
+
+The server's only library is [ws](https://github.com/websockets/ws), for the connections. It has to run as one single process, because everyone in a room must reach the same one.
 
 Fuseline is an original game. Its name, teams, weapons, maps, art and sound were made for it, and it is not connected to any other game.

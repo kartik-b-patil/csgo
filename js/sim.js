@@ -70,7 +70,7 @@
       return {
         id, name, team, squad, human, own: human, bot: null, alive: false, x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, duck: 0, ground: true, hp: 0, armor: 0, helm: false, kit: false, money: 800,
         inv: { 1: null, 2: null, 2.5: null, 3: null, 4: [], 5: null }, slot: 3, item: null, last: 2, next: 0, ready: 0, reloadEnd: 0, shots: 0, shotT: -9, bloom: 0, scope: 0, scopeT: 0, pin: null, act: null, slow: 1, slowT: 0, flashT: 0, flashA: 0, flash0: 0,
-        cmd: { f: 0, s: 0, jump: 0, duck: 0, walk: 0, fire: 0, alt: 0, reload: 0, use: 0, slot: 0, yaw: 0, pitch: 0 }, was: { fire: 0, alt: 0, jump: 0, use: 0 }, step: 0, dmgBy: new Map(), k: 0, d: 0, a: 0, hs: 0, mvp: 0, pts: 0, dealt: 0, rk: 0, rdmg: 0, level: 0, deadAt: 0, spawnT: 0, bought: 0, spot: 0, landT: 0
+        cmd: { f: 0, s: 0, jump: 0, duck: 0, walk: 0, fire: 0, alt: 0, reload: 0, use: 0, slot: 0, yaw: 0, pitch: 0 }, was: { fire: 0, alt: 0, jump: 0, use: 0 }, step: 0, dmgBy: new Map(), k: 0, d: 0, a: 0, hs: 0, mvp: 0, pts: 0, dealt: 0, rk: 0, rdmg: 0, level: 0, deadAt: 0, spawnT: 0, bought: 0, spot: 0, landT: 0, auto: 0
       };
     }
     emit(t, o) { o = o || {}; o.t = t; this.ev.push(o); return o; }
@@ -97,7 +97,7 @@
       this.rules();
     }
     after(s, f) { this.later.push([this.t + s, f]); }
-    get frozen() { return this.phase === 'freeze'; }
+    get frozen() { return this.phase === 'freeze' || (this.phase === 'live' && this.t - DT < this.liveT); } // online, a body can still be a step or two before the start
 
     /* ---------- movement ---------- */
     tickPlayer(p) {
@@ -199,7 +199,7 @@
       let it = slot === 4 ? (id ? p.inv[4].find(n => n.w.id === id) : p.inv[4][0]) : p.inv[slot]; if (!it || it === p.item) return false;
       if (p.act) this.cancel(p);
       if (p.item && p.slot !== slot) p.last = p.slot;
-      p.slot = slot; p.item = it; p.ready = this.t + it.w.drw; p.reloadEnd = 0; p.scope = 0; p.pin = null; p.shots = 0; p.drawT = this.t; this.emit('draw', { p, w: it.w }); return true;
+      p.slot = slot; p.item = it; p.ready = this.t + it.w.drw; p.reloadEnd = 0; p.scope = 0; p.pin = null; p.shots = 0; p.auto = 0; p.drawT = this.t; this.emit('draw', { p, w: it.w }); return true;
     }
     cycle(p, dir) { const L = []; for (const s of [1, 2, 2.5, 3]) if (p.inv[s]) L.push([s]); const seen = new Set(); for (const n of p.inv[4]) if (!seen.has(n.w.id)) { seen.add(n.w.id); L.push([4, n.w.id]); } if (p.inv[5]) L.push([5]); const i = L.findIndex(e => e[0] === p.slot && (e[0] !== 4 || e[1] === p.item.w.id)), n = L[(i + dir + L.length) % L.length]; this.draw(p, n[0], n[1]); }
     pickSlot(p, s) { // number keys; 4 steps through carried throwables
@@ -207,8 +207,8 @@
       else if (s === 3 && p.slot === 3 && p.inv[2.5]) this.draw(p, 2.5); else this.draw(p, s);
     }
     weapon(p, c, fire, alt, use) {
-      const t = this.t, it = p.item, w = it.w;
-      if (c.slot) { if (typeof c.slot === 'string') { const q = W[c.slot]; this.draw(p, q.slot, c.slot); } else if (c.slot === 'last') this.draw(p, p.last); else this.pickSlot(p, c.slot); c.slot = 0; return; }
+      const t = this.t, it = p.item, w = it.w; if (p.auto && t >= p.auto) { p.auto = 0; this.reload(p); }
+      if (c.slot) { const n = c.slot; c.slot = 0; if (n === 'last') this.draw(p, p.last); else if (typeof n === 'string') this.draw(p, 4, n); else this.pickSlot(p, n); return; }
       const idle = t - p.shotT; if (idle > 60 / (w.rpm || 60) * 1.25 && p.shots > 0) p.shots = Math.max(0, p.shots - DT * (10 + p.shots * 1.2)); // spray settles
       p.bloom = Math.max(0, p.bloom - DT * w.rec * (0.25 + p.bloom * 0.5));
       if (p.act || (c.use && !p.pin)) { this.useKey(p, c, use); if (p.act) return; } else if (p.act) this.cancel(p);
@@ -246,15 +246,15 @@
     }
     shoot(p, it) {
       const w = it.w, t = this.t; it.ammo--; p.next = Math.max(p.next + 60 / w.rpm, t + 60 / w.rpm - DT);
-      const R = recoil(w, p.shots), cone = this.spread(p, w) * DEG, ox = p.x, oy = this.eyeY(p), oz = p.z;
+      const R = recoil(w, p.shots), cone = this.spread(p, w) * DEG, ox = p.x, oy = this.eyeY(p), oz = p.z, dice = p.cmd.seed ? DICE : this.rng; if (p.cmd.seed) DICE.s = p.cmd.seed; // an online shot brings its own dice, so both ends agree
       const ev = this.emit('shot', { p, w, hits: [], n: Math.floor(p.shots) });
       for (let i = 0; i < w.pellets; i++) {
-        const a = this.rng.next() * 6.2832, r = Math.sqrt(this.rng.next()) * cone, d = fwd(p.yaw + R[1] + Math.cos(a) * r, p.pitch + R[0] + Math.sin(a) * r);
+        const a = dice.next() * 6.2832, r = Math.sqrt(dice.next()) * cone, d = fwd(p.yaw + R[1] + Math.cos(a) * r, p.pitch + R[0] + Math.sin(a) * r);
         ev.hits.push(this.bullet(p, w, ox, oy, oz, d));
       }
       p.shots = Math.min(p.shots + 1, w.mag); p.shotT = t; p.bloom = Math.min(p.bloom + w.inc, 6);
       this.noise(p, w.quiet ? 16 : 55, 'shot');
-      if (it.ammo === 0 && it.res > 0) this.after(0.12, () => { if (p.alive && p.item === it) this.reload(p); });
+      if (it.ammo === 0 && it.res > 0) p.auto = t + 0.12; // reload by itself in a moment
     }
     bullet(p, w, x, y, z, d) {
       let left = w.range || 180, power = w.pen, mul = 1, gone = 0, wall = false; const path = { x, y, z, ex: 0, ey: 0, ez: 0, marks: [] };
@@ -493,7 +493,7 @@
     newRound(fresh) {
       this.round++; this.phase = 'freeze'; this.phaseEnd = this.t + this.o.freeze + (this.round === 1 ? 3 : 0); this.drops = []; this.shells = []; this.smokes = []; for (const f of this.fires) for (const c of f.cells) this.nav.heat[c.n] = 0; this.fires = []; this.later = []; this.keepers = []; this.first = null; this.result = null;
       const spots = this.def.spawns.map(s => this.rng.shuffle(s.slice())), n = [0, 0];
-      for (const p of this.players) { if (p.own !== p.human) this.release(p); this.outfit(p, fresh || !p.alive); p.rk = 0; p.rdmg = 0; const s = spots[p.team][n[p.team]++ % spots[p.team].length], f = this.o.free ? 0 : this.wayOut(s, p.team); this.place(p, s[0], s[1], f, s[2] || 0); }
+      for (const p of this.players) { if (p.own !== p.human || p.parked) this.release(p); this.outfit(p, fresh || !p.alive); p.rk = 0; p.rdmg = 0; const s = spots[p.team][n[p.team]++ % spots[p.team].length], f = this.o.free ? 0 : this.wayOut(s, p.team); this.place(p, s[0], s[1], f, s[2] || 0); }
       this.charge = { state: 'none' }; if (this.o.mode === 'sabotage') { const k = this.side(KILN), h = k.filter(p => !p.human), p = this.rng.pick(k.length > 1 && h.length && this.rng.chance(0.75) ? h : k); p.inv[5] = this.item('charge'); this.charge = { state: 'carried', by: p }; }
       if (this.o.mode === 'extraction') this.keepers = this.rng.shuffle(this.def.keepers.slice()).slice(0, 2).map((s, i) => ({ id: i, x: s[0], y: s[2] || 0, z: s[1], px: s[0], py: s[2] || 0, pz: s[1], yaw: s[3] || 0, vx: 0, vy: 0, vz: 0, duck: 0, state: 'held', ground: true }));
       this.emit('round', { n: this.round }); if (this.brains) this.brains.newRound();
@@ -555,12 +555,20 @@
     }
     reset(m) { this.loss = [1, 1]; for (const p of this.players) p.money = m; }
 
+    /* ---------- what a person asks for besides moving and shooting ---------- */
+    ask(p, k, v) {
+      const m = this.o.mode, rounds = m === 'sabotage' || m === 'extraction'; if (k === 'take') return rounds && (this.phase === 'live' || this.phase === 'planted') && this.takeover(p, this.players[v]); if (!p.alive) return false;
+      if (k === 'buy') { if (!this.buy(p, v)) return false; if (m === 'team' || m === 'ffa') p.keep = true; return true; }
+      if (k === 'order') { if (!this.brains || !rounds) return false; this.brains.squads[p.team].command(p, v); return true; }
+      if (p.act) return false; if (k === 'cycle') { this.cycle(p, v); return true; } return k === 'drop' && [1, 2, 4, 5].includes(p.slot) && !!this.dropItem(p, p.slot);
+    }
+
     /* ---------- taking over a teammate after dying ---------- */
     takeover(me, p) { if (me.alive || !p || !p.alive || !p.bot || p.team !== me.team) return false; me.human = false; p.human = true; p.parked = p.bot; p.bot = null; p.cmd = { ...p.cmd, fire: 0, alt: 0, f: 0, s: 0, use: 0, duck: 0, walk: 0, jump: 0 }; this.emit('takeover', { p, me }); return true; }
     release(p) { if (p.own) p.human = true; else { p.human = false; if (p.parked) { p.bot = p.parked; p.parked = null; } } }
     get me() { return this.players.find(p => p.human) || null; }
   }
-  const BB = {};
+  const BB = {}, DICE = new Rng(1);
   const raySphere = (x, y, z, d, cx, cy, cz, r) => { const a = x - cx, b = y - cy, c = z - cz, B = a * d.x + b * d.y + c * d.z, C = a * a + b * b + c * c - r * r, D = B * B - C; return D < 0 ? null : -B - Math.sqrt(D); };
   const rayCapsule = (x, y, z, d, ax, ay, az, bx, by, bz, r) => { // closest approach of ray and segment, then chord
     const ux = bx - ax, uy = by - ay, uz = bz - az, wx = x - ax, wy = y - ay, wz = z - az, b = d.x * ux + d.y * uy + d.z * uz, c = ux * ux + uy * uy + uz * uz, p = d.x * wx + d.y * wy + d.z * wz, e = ux * wx + uy * wy + uz * wz, D = c - b * b;

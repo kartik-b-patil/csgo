@@ -76,10 +76,12 @@
       for (let a = 0; a < n; a++) { if (!this.ok[a]) continue; for (let k = 0; k < 8; k++) if (link[a * 8 + k] < 0) { wd[a] = 0; cur.push(a); break; } }
       for (let d = 1; d <= 6 && cur.length; d++) { const nxt = []; for (const a of cur) for (let k = 0; k < 8; k++) { const b = link[a * 8 + k]; if (b >= 0 && wd[b] > d) { wd[b] = d; nxt.push(b); } } cur = nxt; }
       this.heat = new Float32Array(n); // extra cost: fire, recent deaths
-      this.g = new Float32Array(n); this.from = new Int32Array(n); this.mark = new Uint32Array(n); this.done = new Uint32Array(n); this.tick = 0;
+      this.g = new Float32Array(n); this.from = new Int32Array(n); this.mark = new Uint32Array(n); this.done = new Uint32Array(n); this.count = { n: 0 };
       this.heap = new Int32Array(n * 2 + 16); this.hf = new Float32Array(n * 2 + 16);
       this.list = []; for (let a = 0; a < n; a++) if (this.ok[a]) this.list.push(a);
     }
+    /* The same grid for another match on this map. Only the fire costs are its own. */
+    twin() { const o = Object.create(this); o.heat = new Float32Array(this.n); return o; }
     nearest(x, y, z, reach = 4) {
       const j0 = Math.floor(x / S), i0 = Math.floor(z / S); let best = -1, bd = 1e9;
       for (let r = 0; r <= reach; r++) {
@@ -95,7 +97,7 @@
     /* A* from node a to node b. opt.noise varies routes between bots; opt.avoid(n) adds cost. */
     path(a, b, opt = {}) {
       if (a < 0 || b < 0) return null;
-      const { X, Y, Z, link, drop, wd, g, from, mark, done, heap, hf, heat } = this, t = ++this.tick;
+      const { X, Y, Z, link, drop, wd, g, from, mark, done, heap, hf, heat } = this, t = ++this.count.n;
       const noise = opt.noise || 0, seed = opt.seed || 0, avoid = opt.avoid, max = opt.max || 1e9;
       const H = n => { const dx = Math.abs(X[n] - X[b]), dz = Math.abs(Z[n] - Z[b]); return Math.max(dx, dz) + 0.414 * Math.min(dx, dz) + Math.abs(Y[n] - Y[b]) * 0.3; };
       let size = 0;
