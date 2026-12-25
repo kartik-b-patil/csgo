@@ -134,7 +134,8 @@
       this.asked = performance.now();
       this.send({ t: 'ping', at: this.asked, lag: this.lag });
     }
-    send(m) { if (this.up) this.ws.send(JSON.stringify(m)); }
+    /* False when the line is down. */
+    send(m) { if (this.up) this.ws.send(JSON.stringify(m)); return this.up; }
     post(bytes) { if (this.up) this.ws.send(bytes); }
   }
   Object.assign(FL, { Net });

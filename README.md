@@ -1,6 +1,6 @@
 # Fuseline
 
-A round-based tactical shooter that runs in the browser, written in plain HTML, CSS and JavaScript. There is no build step, and the game itself uses no libraries. You play against bots, or with friends: up to ten people in one match, with bots in the empty seats.
+A round-based tactical shooter that runs in the browser, written in plain HTML, CSS and JavaScript. There is no build step, and the game itself uses no libraries. You play against bots, or with friends: up to ten people in one match, with or without bots in the empty seats.
 
 ## Play
 
@@ -19,9 +19,13 @@ It needs WebGL2. Touch screens get on-screen controls, though a mouse and keyboa
 
 1. Choose **Play with friends**, sign in with your Coditas account and create a room.
 2. Send the link to your friends. Whoever opens it and signs in is in the room, on the side with fewer people.
-3. The host picks the mode, map, bots and length, and starts the match. Bots take the empty seats.
+3. The host picks the mode, map, bots and length, and starts the match.
 
-People can join while a match is running. A dropped connection or a reload leads back to the same seat within a minute, and a bot plays for them meanwhile. Rooms live in the server's memory, so a deploy or a restart ends them.
+Bots take the empty seats. If the host sets **Bots** to **None**, those seats stay empty, and it takes at least one person on each side to play (two people in Free for all and Ladder).
+
+During a match, press Y or Enter to write to your squad. Only your own squad gets to see it. In Free for all and Ladder there are no squads, so everyone does. Messages are passed on and not kept.
+
+People can join while a match is running. A dropped connection or a reload leads back to the same seat within a minute. A bot plays for them meanwhile or, without bots, their body stands still. Rooms live in the server's memory, so a deploy or a restart ends them.
 
 The server saves nothing about anyone. People in a room see each other's first name, the first letter of the last name and the Google picture. These travel in a signed cookie that lasts 30 days.
 
@@ -70,6 +74,7 @@ The round modes have a shop, credits that carry over, armour, weapon drops, a si
 | Plant, cut the line, free a keeper | Hold E |
 | Pick up a weapon | E |
 | Shop, squad orders, score | B, Z, Tab |
+| Write to your squad, online | Y or Enter |
 | Weapons and throwables | 1 to 5 |
 | Pause | Esc |
 
@@ -88,6 +93,7 @@ Keys, sensitivity, crosshair, picture quality and sound can be changed in Settin
 | `js/ui.js`, `js/main.js` | Menus, heads-up display, input and the main loop |
 | `js/rules.js` | The modes and match lengths, shared by the menus and the server |
 | `js/net.js`, `js/lobby.js` | Signing in, the connection, and the room screens |
+| `js/chat.js` | Writing to your squad during an online match |
 | `js/wire.js`, `js/mirror.js` | The messages of an online match, and the browser's copy of it |
 | `server.js`, `server/` | The server: files, sign-in, rooms and the matches, which run on the game's own rules |
 | `tests/` | Tests for the server: `npm test` |

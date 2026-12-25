@@ -55,7 +55,7 @@
       if (what === 'plan' || again) { this.order = null; this.replan(b); say('Carry on with the plan.'); if (!again) reply('Understood.'); }
       else if (what === 'follow') { this.order = { k: 'follow', p: me }; say('Follow me.'); reply('With you.'); }
       else if (what === 'stay') { this.order = { k: 'stay', p: me }; const N = s.nav, near = N.flood(N.nearest(me.x, me.y, me.z), 7).map(e => e[0]); for (const x of b) x.job = { k: 'hold', spot: this.b.spotFacing(s.rng.pick(near), me.team), mid: true, until: s.t + 999 }; say('Hold here.'); reply('Holding.'); }
-      else if (site) { this.order = null; if (!b.length) return; if (this.attack) { this.exec = false; this.planAttack(b, site); } else { const u = new Set(); for (const x of b) x.job = this.holdJob(x, site, u); } say((this.attack ? 'Take ' : 'Cover ') + this.nm(site) + '.'); reply('Going to ' + this.nm(site) + '.'); }
+      else if (site) { this.order = null; if (!b.length && s.o.bots) return; /* without bots, the people in the squad still hear it */ if (this.attack) { this.exec = false; this.planAttack(b, site); } else { const u = new Set(); for (const x of b) x.job = this.holdJob(x, site, u); } say((this.attack ? 'Take ' : 'Cover ') + this.nm(site) + '.'); reply('Going to ' + this.nm(site) + '.'); }
     }
     /* A sighting or a good sound cue, shared with the squad. */
     report(q, x, y, z, sure, by) {
@@ -307,7 +307,7 @@
   class Brains {
     constructor(sim) {
       this.sim = sim; sim.brains = this; this.squads = [new Squad(this, 0), new Squad(this, 1)]; this.cache = new Map(); const k = clamp(sim.o.skill, 0, 3);
-      for (const p of sim.players) if (!p.human && !(sim.o.mode === 'range')) p.bot = new Bot(this, p, Array.isArray(sim.o.skills) ? sim.o.skills[p.squad] : k);
+      if (sim.o.bots) for (const p of sim.players) if (!p.human && !(sim.o.mode === 'range')) p.bot = new Bot(this, p, Array.isArray(sim.o.skills) ? sim.o.skills[p.squad] : k);
     }
     reset() { }
     /* A bot takes over a seat in the middle of a match, and joins in with what the squad is doing. */

@@ -1,4 +1,5 @@
-/* Rooms over real connections: who may come in, who sits where, what the host can do, and what happens when a line drops. */
+/* Rooms over real connections: who may come in, who sits where, what the host can do, what happens when a line drops, and
+   who gets to read what someone writes. */
 'use strict';
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
@@ -116,6 +117,105 @@ test('one page for each person: the newest wins, and keeps the seat', async t =>
   const room = await b.ask({ t: 'join', code }, isRoom(() => true));
   assert.equal(room.seats.filter(Boolean).length, 1);
   assert.equal(room.host, b.me.id);
+});
+
+/* People in a new room, in this order: seats 0, 5, 1, 6 and so on. */
+async function gather(person, names, set) {
+  const people = [];
+  for (const name of names) {
+    const p = await person(name);
+    await p.ask(people.length ? { t: 'join', code: people[0].room.code } : { t: 'create' }, isRoom(() => true));
+    if (!people.length) await p.ask({ t: 'set', set }, isRoom(() => true));
+    people.push(p);
+  }
+  return people;
+}
+/* The match begins, and everyone has loaded the map. */
+async function begin(people) {
+  people[0].say({ t: 'start' });
+  const begun = await Promise.all(people.map(p => p.hears('begin')));
+  for (const p of people) p.say({ t: 'ready' });
+  await Promise.all(people.map(p => p.wait(isRoom(m => m.match === 'on'))));
+  return begun;
+}
+
+test('without bots it takes someone on each side, to begin and to go on', async t => {
+  const { app, person } = await startApp(t);
+  const [a] = await gather(person, ['Asha'], { skill: -1 });
+  const { code } = a.room, room = app.lobby.rooms.get(code);
+  assert.equal(a.room.set.skill, -1);
+  a.say({ t: 'start' });
+  await sleep(60);
+  assert.equal(a.room.match, '', 'nobody to play against');
+
+  const b = await person('Bo');
+  await b.ask({ t: 'join', code }, isRoom(() => true));
+  await b.ask({ t: 'sit', seat: 3 }, isRoom(m => seatOf(m, b) === 3));
+  a.say({ t: 'start' });
+  await sleep(60);
+  assert.equal(a.room.match, '', 'two people on the same side');
+  a.say({ t: 'set', set: { mode: 'ffa' } });
+  await b.ask({ t: 'sit', seat: 5 }, isRoom(m => seatOf(m, b) === 5));
+  a.say({ t: 'set', set: { mode: 'sabotage' } });
+
+  const [{ o }] = await begin([a, b]);
+  assert.equal(o.bots, false);
+  assert.deepEqual(room.match.here.map(p => p.name), ['Asha', 'Bo']);
+  assert.ok(room.match.players.every(p => !p.bot));
+
+  const c = await person('Chen');
+  await c.ask({ t: 'join', code }, m => m.t === 'begin');
+  assert.equal(room.match.here.length, 3);
+  a.heard.length = 0;
+  c.say({ t: 'leave' });
+  await a.wait(isRoom(m => m.seats.filter(Boolean).length === 2));
+  assert.equal(a.room.match, 'on');
+  assert.deepEqual(room.match.here.map(p => p.name), ['Asha', 'Bo']);
+  b.say({ t: 'leave' });
+  assert.match((await a.hears('end')).why, /nobody left to play against/);
+  await a.wait(isRoom(m => m.match === ''));
+});
+
+test('only the own squad gets to read what someone writes', async t => {
+  const { person } = await startApp(t);
+  const people = await gather(person, ['Asha', 'Bo', 'Chen', 'Dana'], { mode: 'sabotage', skill: -1 });
+  const [a, b, c, d] = people, lines = p => p.heard.filter(m => m.t === 'chat');
+  assert.deepEqual(people.map(p => seatOf(d.room, p)), [0, 5, 1, 6]);
+  a.say({ t: 'chat', text: 'before the match' });
+  await begin(people);
+
+  a.say({ t: 'chat', text: 'they go to B' });
+  b.say({ t: 'chat', text: 'they saw us' });
+  assert.deepEqual(await c.hears('chat'), { t: 'chat', seat: 0, text: 'they go to B' });
+  assert.deepEqual(await d.hears('chat'), { t: 'chat', seat: 5, text: 'they saw us' });
+  await sleep(60);
+  assert.deepEqual(people.map(p => lines(p).map(m => m.seat)), [[0], [5], [0], [5]]);
+
+  // What goes on is one clean line; what is no text goes nowhere.
+  c.heard.length = 0;
+  for (const text of [7, null, undefined, {}, ['x'], '', ' \n ', '\u202e\u0000', '\u200d']) c.say({ t: 'chat', text });
+  c.say({ t: 'chat', text: '  two\nlines,\tand \u202eback\u0007wards  ' });
+  c.say({ t: 'chat', text: 'नमस्ते 👨‍👩‍👧' });
+  c.say({ t: 'chat', text: '🙂'.repeat(500) });
+  await c.wait(m => m.t === 'chat' && m.text.startsWith('🙂'));
+  assert.deepEqual(lines(c).map(m => m.text), ['two lines, and back wards', 'नमस्ते 👨‍👩‍👧', '🙂'.repeat(120)]);
+
+  // Five at once, then one a second.
+  d.heard.length = 0;
+  for (let i = 1; i < 9; i++) d.say({ t: 'chat', text: `${i}` });
+  await sleep(100);
+  assert.deepEqual(lines(d).map(m => m.text), ['1', '2', '3', '4', '5']);
+  await sleep(1000);
+  d.say({ t: 'chat', text: 'later' });
+  await d.wait(m => m.text === 'later');
+});
+
+test('where everyone is for themselves, everyone reads it', async t => {
+  const { person } = await startApp(t);
+  const people = await gather(person, ['Asha', 'Bo'], { mode: 'ffa' });
+  await begin(people);
+  people[0].say({ t: 'chat', text: 'hello' });
+  assert.equal((await people[1].hears('chat')).text, 'hello');
 });
 
 test('noise on the line does not hurt the server', async t => {

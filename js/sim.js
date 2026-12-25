@@ -54,7 +54,7 @@
   class Sim {
     constructor(map, opts = {}) {
       this.def = map.def; this.k = map.k; this.world = map.k.world; this.nav = map.nav;
-      this.o = { mode: 'sabotage', size: 5, rounds: 12, skill: 1, human: false, side: KILN, seed: 1, ff: false, freeze: 12, time: 100, fuse: 40, name: 'You', ...opts };
+      this.o = { mode: 'sabotage', size: 5, rounds: 12, skill: 1, human: false, side: KILN, seed: 1, ff: false, bots: true, freeze: 12, time: 100, fuse: 40, name: 'You', ...opts };
       this.rng = new Rng(this.o.seed); this.t = 0; this.n = 0; this.ev = []; this.players = []; this.drops = []; this.shells = []; this.smokes = []; this.fires = []; this.keepers = []; this.later = [];
       this.score = [0, 0]; this.sideOf = [KILN, WEIR]; this.round = 0; this.phase = 'wait'; this.phaseEnd = 0; this.loss = [1, 1]; this.history = []; this.charge = { state: 'none' }; this.over = false;
       this.rounds = this.o.rounds; this.zoneOf = new Map();
@@ -68,13 +68,15 @@
     }
     make(id, name, team, squad, human) {
       return {
-        id, name, team, squad, human, own: human, bot: null, alive: false, x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, duck: 0, ground: true, hp: 0, armor: 0, helm: false, kit: false, money: 800,
+        id, name, team, squad, human, own: human, bot: null, empty: false, alive: false, x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, duck: 0, ground: true, hp: 0, armor: 0, helm: false, kit: false, money: 800,
         inv: { 1: null, 2: null, 2.5: null, 3: null, 4: [], 5: null }, slot: 3, item: null, last: 2, next: 0, ready: 0, reloadEnd: 0, shots: 0, shotT: -9, bloom: 0, scope: 0, scopeT: 0, pin: null, act: null, slow: 1, slowT: 0, flashT: 0, flashA: 0, flash0: 0,
         cmd: { f: 0, s: 0, jump: 0, duck: 0, walk: 0, fire: 0, alt: 0, reload: 0, use: 0, slot: 0, yaw: 0, pitch: 0 }, was: { fire: 0, alt: 0, jump: 0, use: 0 }, step: 0, dmgBy: new Map(), k: 0, d: 0, a: 0, hs: 0, mvp: 0, pts: 0, dealt: 0, rk: 0, rdmg: 0, level: 0, deadAt: 0, spawnT: 0, bought: 0, spot: 0, landT: 0, auto: 0
       };
     }
     emit(t, o) { o = o || {}; o.t = t; this.ev.push(o); return o; }
-    side(team) { return this.players.filter(p => p.team === team); }
+    /* Everyone who takes part. Online, a match without bots can have empty seats. */
+    get here() { return this.players.filter(p => !p.empty); }
+    side(team) { return this.here.filter(p => p.team === team); }
     alive(team) { let n = 0; for (const p of this.players) if (p.alive && p.team === team) n++; return n; }
     height(p) { return lerp(STAND, DUCK, p.duck); }
     eyeY(p) { return p.y + lerp(1.63, 1.16, p.duck); }
@@ -493,8 +495,8 @@
     newRound(fresh) {
       this.round++; this.phase = 'freeze'; this.phaseEnd = this.t + this.o.freeze + (this.round === 1 ? 3 : 0); this.drops = []; this.shells = []; this.smokes = []; for (const f of this.fires) for (const c of f.cells) this.nav.heat[c.n] = 0; this.fires = []; this.later = []; this.keepers = []; this.first = null; this.result = null;
       const spots = this.def.spawns.map(s => this.rng.shuffle(s.slice())), n = [0, 0];
-      for (const p of this.players) { if (p.own !== p.human || p.parked) this.release(p); this.outfit(p, fresh || !p.alive); p.rk = 0; p.rdmg = 0; const s = spots[p.team][n[p.team]++ % spots[p.team].length], f = this.o.free ? 0 : this.wayOut(s, p.team); this.place(p, s[0], s[1], f, s[2] || 0); }
-      this.charge = { state: 'none' }; if (this.o.mode === 'sabotage') { const k = this.side(KILN), h = k.filter(p => !p.human), p = this.rng.pick(k.length > 1 && h.length && this.rng.chance(0.75) ? h : k); p.inv[5] = this.item('charge'); this.charge = { state: 'carried', by: p }; }
+      for (const p of this.here) { if (p.own !== p.human || p.parked) this.release(p); this.outfit(p, fresh || !p.alive); p.rk = 0; p.rdmg = 0; const s = spots[p.team][n[p.team]++ % spots[p.team].length], f = this.o.free ? 0 : this.wayOut(s, p.team); this.place(p, s[0], s[1], f, s[2] || 0); }
+      this.charge = { state: 'none' }; if (this.o.mode === 'sabotage') { const all = this.side(KILN), up = all.filter(p => p.bot || p.human), k = up.length ? up : all, h = k.filter(p => p.bot), p = this.rng.pick(k.length > 1 && h.length && this.rng.chance(0.75) ? h : k); p.inv[5] = this.item('charge'); this.charge = { state: 'carried', by: p }; }
       if (this.o.mode === 'extraction') this.keepers = this.rng.shuffle(this.def.keepers.slice()).slice(0, 2).map((s, i) => ({ id: i, x: s[0], y: s[2] || 0, z: s[1], px: s[0], py: s[2] || 0, pz: s[1], yaw: s[3] || 0, vx: 0, vy: 0, vz: 0, duck: 0, state: 'held', ground: true }));
       this.emit('round', { n: this.round }); if (this.brains) this.brains.newRound();
     }
@@ -512,11 +514,11 @@
     squadOf(side) { return this.sideOf[0] === side ? 0 : 1; }
     endRound(side, why, star) {
       if (this.phase === 'over' || this.phase === 'end') return; this.phase = 'over'; this.phaseEnd = this.t + 6; const sq = this.squadOf(side); this.score[sq]++; this.history.push({ side, sq, why });
-      const lose = 1 - side, planted = this.charge.t0 !== undefined; for (const p of this.players) {
+      const lose = 1 - side, planted = this.charge.t0 !== undefined; for (const p of this.here) {
         if (p.team === side) this.pay(p, why === 'boom' || why === 'cut' ? 3500 : why === 'rescue' ? 3500 : 3250); else if (!(why === 'time' && p.alive && lose === KILN && this.o.mode === 'sabotage')) this.pay(p, 1400 + 500 * Math.min(4, this.loss[1 - sq] - 1) + (planted && lose === KILN ? 800 : 0));
       }
       this.loss[sq] = Math.max(1, this.loss[sq] - 1); this.loss[1 - sq] = Math.min(5, this.loss[1 - sq] + 1);
-      const w = this.players.filter(p => p.team === side); star = star && star.team === side && (why === 'boom' || why === 'cut' || why === 'rescue') ? star : w.reduce((a, b) => (b.rk * 100 + b.rdmg > a.rk * 100 + a.rdmg ? b : a)); star.mvp++; star.pts++; this.result = { side, sq, why, star }; this.emit('roundEnd', this.result);
+      const w = this.side(side); star = star && star.team === side && (why === 'boom' || why === 'cut' || why === 'rescue') ? star : w.reduce((a, b) => (b.rk * 100 + b.rdmg > a.rk * 100 + a.rdmg ? b : a)); star.mvp++; star.pts++; this.result = { side, sq, why, star }; this.emit('roundEnd', this.result);
     }
     onKill(p, by, o) {
       const m = this.o.mode;
@@ -539,10 +541,10 @@
       if (m === 'ladder') this.arm(p); else if (m !== 'range') { p.armor = 100; p.helm = true; if (p.bot || !p.keep) { p.inv[1] = this.item(p.want || this.rng.pick(p.team ? ['heron', 'heron', 'stoat', 'osprey', 'tern', 'longwick'] : ['brand', 'brand', 'jackdaw', 'osprey', 'gnat', 'longwick'])); p.item = null; this.draw(p, 1); } } else if (p.human) { p.armor = 100; p.helm = true; if (!p.inv[1]) this.give(p, 'brand'); if (!p.inv[4].length) for (const n of NADES) this.give(p, n, false); }
       this.emit('spawn', { p });
     }
-    finish(sq, star) { if (this.over) return; this.over = true; this.phase = 'end'; this.winner = sq; this.star = star || this.players.slice().sort((a, b) => b.k - a.k)[0]; this.emit('matchEnd', { sq, star: this.star }); }
+    finish(sq, star) { if (this.over) return; this.over = true; this.phase = 'end'; this.winner = sq; this.star = star || this.here.sort((a, b) => b.k - a.k)[0]; this.emit('matchEnd', { sq, star: this.star }); }
     rules() {
       if (this.over) return; const t = this.t, m = this.o.mode;
-      if (m === 'range') return; if (m !== 'sabotage' && m !== 'extraction') { if (t >= this.phaseEnd) { const s = this.players.slice().sort((a, b) => m === 'ladder' ? b.level - a.level || b.k - a.k : b.k - a.k)[0]; this.finish(m === 'team' ? (this.score[0] === this.score[1] ? -1 : this.score[0] > this.score[1] ? 0 : 1) : s.squad, s); } return; }
+      if (m === 'range') return; if (m !== 'sabotage' && m !== 'extraction') { if (t >= this.phaseEnd) { const s = this.here.sort((a, b) => m === 'ladder' ? b.level - a.level || b.k - a.k : b.k - a.k)[0]; this.finish(m === 'team' ? (this.score[0] === this.score[1] ? -1 : this.score[0] > this.score[1] ? 0 : 1) : s.squad, s); } return; }
       if (t < this.phaseEnd) return;
       if (this.phase === 'freeze') { this.phase = 'live'; this.liveT = t; this.phaseEnd = t + this.o.time; this.emit('go', {}); if (this.brains) this.brains.go(); }
       else if (this.phase === 'live') this.endRound(this.o.mode === 'extraction' ? KILN : WEIR, 'time');

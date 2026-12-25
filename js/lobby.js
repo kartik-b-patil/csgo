@@ -36,6 +36,7 @@
           break;
         case 'room': {
           const first = !this.room;
+          if (!first) this.news(this.room.seats, m.seats);
           this.room = m;
           this.opening = false;
           net.code = m.code;
@@ -45,6 +46,7 @@
           break;
         }
         case 'begin': this.note = ''; g.online(m); break;
+        case 'chat': g.chat.hear(m); break;
         case 'end': this.note = m.why; g.ended(); this.draw(); break;
         case 'down': this.draw(); break;
         case 'updated':
@@ -54,6 +56,17 @@
         case 'lost': this.out('The game server cannot be reached. Check your connection, then try again.'); break;
         case 'signin': this.out('Please sign in again.'); break;
         default: this.out(m.why); // not let in, or sent away
+      }
+    }
+    /* During a match: who comes and goes. */
+    news(was, now) {
+      const { g, ui, net } = this, find = (L, s) => L.find(o => o && o.id === s.id);
+      if (!g.playing || !g.sim.online) return;
+      const say = (s, what) => { if (s.id !== net.me.id) ui.say(null, `${s.name} ${what}.`); };
+      for (const s of was.filter(Boolean)) if (!find(now, s)) say(s, 'has left');
+      for (const s of now.filter(Boolean)) {
+        const old = find(was, s);
+        if (!old) say(s, 'has joined'); else if (old.on !== s.on) say(s, s.on ? 'is back' : 'lost the connection');
       }
     }
     /* We are no longer in a room, and this is why. */
@@ -138,7 +151,7 @@
       };
       return [
         h('p.lead', code ? `You are invited to room ${code}. Sign in to join.`
-          : 'Up to ten people in one match, five a side. Bots take the empty seats.'),
+          : 'Up to ten people in one match, five a side. Bots can take the empty seats.'),
         net.online ? ui.btn('Sign in with Coditas', () => net.signIn(), 'main') : null,
         net.guests ? h('form.ask', { onsubmit: guest }, name, h('button.btn', 'Sign in as a guest')) : null,
         h('p.small', net.online ? 'You need a Coditas account. People in your room see your first name, the first letter of your last '
@@ -196,19 +209,19 @@
       const M = PLAYABLE.find(m => m.id === set.mode);
       const say = up ? this.note : 'The connection was lost. Trying to get back in.';
       redraw(p.note, say, () => say && h('p.warn', { role: 'status' }, say));
-      redraw(p.seats, [seats, room.host, M.teams, !!match], () => {
+      redraw(p.seats, [seats, room.host, M.teams, !!match, set.skill < 0], () => {
         const list = sq => h('ol', seats.slice(sq * 5, sq * 5 + 5).map((s, i) => this.seat(s, sq * 5 + i)));
         const side = sq => h(`div.${SIDE[sq].cls}`, h('h3', ico(SIDE[sq].cls), SIDE[sq].name), list(sq));
         return M.teams ? [side(0), side(1)] : [list(0), list(1)];
       });
       redraw(p.set, [set, host, !!match], () => (host && !match ? this.settings(set, M) : this.summary(set, M)));
-      redraw(p.foot, [room.host, seats, match, up], () => this.foot(match, up));
+      redraw(p.foot, [room.host, seats, match, up, set], () => this.foot(M, match, up));
     }
     seat(s, i) {
       const { net, ui, room } = this;
       if (!s) {
         const sit = ui.btn('Sit here', () => net.send({ t: 'sit', seat: i }), 'small', { disabled: !!room.match });
-        return h('li.free', h('span.face', '·'), h('span', 'Bot'), sit);
+        return h('li.free', h('span.face', '·'), h('span', room.set.skill < 0 ? 'Empty' : 'Bot'), sit);
       }
       const mine = s.id === net.me.id, remove = () => net.send({ t: 'kick', id: s.id });
       return h(`li${mine ? '.me' : ''}${s.on ? '' : '.off'}`, ui.face(s), h('strong', s.name),
@@ -226,21 +239,27 @@
       return [
         pick('Mode', 'mode', PLAYABLE.map(m => [m.name, m.id]), M.line),
         pick('Map', 'map', M.maps.map(id => [FL.maps[id].name, id]), FL.maps[set.map].blurb),
-        pick('Bots', 'skill', SKILL.map((k, i) => [k.name, i])),
+        pick('Bots', 'skill', [['None', -1], ...SKILL.map((k, i) => [k.name, i])],
+          set.skill < 0 ? 'Empty seats stay empty.' : 'They take the empty seats.'),
         pick('Length', 'len', this.lengths(M).map((n, i) => [n, i]), M.rounds ? 'Sides swap at half time.' : ''),
         M.teams ? ui.toggle('Friendly fire', 'ff', set, () => net.send({ t: 'set', set: { ff: set.ff } })) : null,
       ];
     }
     summary(set, M) {
-      const extra = [`${SKILL[set.skill].name} bots`, this.lengths(M)[set.len], M.teams && `friendly fire ${set.ff ? 'on' : 'off'}`];
+      const extra = [set.skill < 0 ? 'no bots' : `${SKILL[set.skill].name} bots`, this.lengths(M)[set.len],
+        M.teams && `friendly fire ${set.ff ? 'on' : 'off'}`];
       const title = h('strong', `${M.name} on ${FL.maps[set.map].name}`);
       return [h('p.lead', title, `, ${extra.filter(Boolean).join(', ')}.`), h('p.small', M.line)];
     }
-    foot(match, up) {
+    foot(M, match, up) {
       const { net, ui, room } = this, boss = room.seats.find(s => s && s.id === room.host);
+      const enough = FL.enough(room.set, room.seats.flatMap((s, i) => (s ? [i] : [])));
       const start = match ? h('p', 'The last match is just closing.') : !this.host ? h('p', `${boss.name} starts the match.`)
-        : ui.btn('Start match', e => { e.currentTarget.disabled = true; net.send({ t: 'start' }); }, 'main', { disabled: !up });
-      return [start, ui.btn('Leave the room', () => this.quit()), ui.btn('Settings', () => ui.settings()),
+        : ui.btn('Start match', e => { e.currentTarget.disabled = true; net.send({ t: 'start' }); }, 'main',
+          { disabled: !up || !enough });
+      const need = M.teams ? 'each side needs someone' : 'it takes two people';
+      return [start, !match && !enough && h('p', `Without bots, ${need} to start.`),
+        ui.btn('Leave the room', () => this.quit()), ui.btn('Settings', () => ui.settings()),
         ui.btn('How to play', () => ui.help())];
     }
   }

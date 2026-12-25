@@ -18,20 +18,21 @@ const SAVED = 24;          // steps a body can be behind the match, to catch up 
 const RUSH = 3;            // inputs acted on in one step while catching up
 const ASKS = 12;           // requests taken with one input: more than anyone can click
 const COAST = 16;          // steps a body stands frozen without inputs before it stops and falls by itself
-const AWAY = 64 * 20;      // steps without inputs before a bot takes the controls
+const AWAY = 64 * 20;      // steps without inputs before a bot takes the controls, if there are bots
 const CLOGGED = 96 * 1024; // bytes still unsent to a slow connection: skip updates until it catches up
 
 /* A person's own browser has shown these already, so they are not sent back to them. */
 const SHOWN = new Set(['step', 'jump', 'land', 'draw', 'scope', 'pin', 'toss', 'throw', 'dry', 'reload', 'shell', 'rack',
   'shot', 'slash', 'plantStart', 'plantStop', 'cutStart', 'cutStop', 'freeStart', 'buy']);
 const TALLY = ['k', 'd', 'a', 'hs', 'mvp', 'pts', 'dealt'];
+const ROUNDS = new Set(FL.MODES.filter(m => m.rounds).map(m => m.id)); // one life in each round
 const STILL = { f: 0, s: 0, jump: 0, duck: 0, walk: 0, fire: 0, alt: 0, reload: 0, use: 0, slot: 0 };
 
 const world = new Wire.Pen(8192);
 const page = new Wire.Pen(1 << 18);
 
 class Match extends Sim {
-  /* settings: { map, mode, rounds, length, skill, ff } */
+  /* settings: { map, mode, rounds, length, skill, ff, bots }. Without bots, only seats that people sit in take part. */
   constructor(settings, seed = Math.floor(Math.random() * 1e9)) {
     const { def, k, nav } = FL.buildMap(settings.map);
     super({ def, k, nav: nav.twin() }, { ...settings, size: 5, human: false, freeze: 12, seed });
@@ -41,24 +42,40 @@ class Match extends Sim {
     this.late = null; // damage held back while a shot is being judged in the past
     this.ids = 0;
     for (const p of this.players) {
-      Object.assign(p, { net: null, person: false, pic: '', lag: null, bots: p.name, past: new Float64Array(PAST * 6), noted: 0 });
+      Object.assign(p, { net: null, person: false, empty: !this.o.bots, pic: '', lag: null, bots: p.name,
+        sitter: '', past: new Float64Array(PAST * 6), noted: 0 }); // sitter: who sat here last
     }
   }
 
   /* ---------- who plays which seat ---------- */
 
-  /* A person takes seat i. A bot plays it until their browser is ready. */
+  /* A person takes seat i. Until their browser is ready a bot plays it or, without bots, their body just stands there. */
   sit(i, user) {
     const p = this.players[i];
     const h = { user, seat: p, body: p, post: null, load: null, awake: false, queue: [], due: [], owed: 0, least: 99,
       line: 99, ack: 0, life: 0, view: 0, hush: 0, orders: 0, seen: {}, news: [] };
     if (p.net) this.release(p); // someone who had carried on as this bot goes back to their own seat
-    for (const f of TALLY) p[f] = 0;
     p.person = true;
     p.name = user.name;
     p.pic = user.photo || '';
     this.people.add(h);
+    if (p.empty) this.arrive(p, user); else for (const f of TALLY) p[f] = 0;
     return h;
+  }
+  /* Someone sits down in an empty seat, with a clean record unless it was theirs before. If the round has not begun they
+     are part of it, or else of the next one. */
+  arrive(p, user) {
+    p.empty = false;
+    if (p.sitter !== user.id) {
+      for (const f of TALLY) p[f] = 0;
+      Object.assign(p, { sitter: user.id, level: 0, keep: false, money: 800 });
+    }
+    if (this.phase !== 'freeze') return;
+    const mates = this.side(p.team).filter(q => q.alive);
+    const room = s => Math.min(...mates.map(q => Math.hypot(q.x - s[0], q.z - s[1])));
+    const s = this.def.spawns[p.team].reduce((a, b) => (room(b) > room(a) ? b : a)); // the place with the most room
+    this.outfit(p, true);
+    this.place(p, s[0], s[1], this.wayOut(s, p.team), s[2] || 0);
   }
   /* post(bytes) sends to the person; load() says how many bytes are still waiting to go. */
   connect(h, post, load) {
@@ -69,15 +86,17 @@ class Match extends Sim {
     h.post = null;
     this.rest(h);
   }
-  /* The person leaves for good: the seat is a bot's again, name and all. */
+  /* The person leaves for good: the seat is a bot's again, name and all. Without bots it is empty, and their body falls. */
   leave(h) {
     this.disconnect(h);
     const p = h.seat;
     p.person = false;
-    p.name = p.bots;
     p.pic = '';
     p.lag = null;
     this.people.delete(h);
+    if (this.o.bots) { p.name = p.bots; return; }
+    if (p.alive && !this.over) this.kill(p, null, {});
+    p.empty = true;
   }
   wake(h) {
     if (h.awake) return;
@@ -87,6 +106,7 @@ class Match extends Sim {
     p.cmd = { ...STILL, yaw: p.yaw, pitch: p.pitch };
     p.net = h;
     Object.assign(h, { awake: true, body: p, owed: 0, least: 99, line: 99, hush: 0, life: h.life + 1 });
+    if (!this.o.bots && this.phase === 'live' && !ROUNDS.has(this.o.mode)) this.respawn(p);
   }
   rest(h) {
     if (!h.awake) return;
@@ -101,7 +121,8 @@ class Match extends Sim {
     if (p.act) this.cancel(p);
     p.pin = null;
     p.cmd = { ...STILL, yaw: p.yaw, pitch: p.pitch };
-    this.brains.adopt(p);
+    if (this.o.bots) this.brains.adopt(p);
+    else if (p.inv[5]) this.dropItem(p, 5, true); // their squad can go on with the charge
   }
   /* After dying, a person can carry on as a bot of their squad, but not as another person. */
   takeover(me, p) {
@@ -126,6 +147,8 @@ class Match extends Sim {
     const q = this.brains.squads[p.team];
     if (q.order && q.order.p === p) { q.order = null; q.regroup(); } // the squad was following this body
   }
+  /* Without bots nobody comes back while there is no one at their controls: they would only be shot again. */
+  respawn(p) { if (!p.alive && (p.net || this.o.bots)) super.respawn(p); }
   place(p, ...where) {
     super.place(p, ...where);
     if (p.net) p.net.life++; // inputs made before this belong to the old life

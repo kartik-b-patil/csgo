@@ -79,6 +79,83 @@ test('two people play a match over real connections; bots fill the rest', async 
   await a.wait(isRoom(m => m.match === '' && m.seats.filter(Boolean).length === 2));
 });
 
+/* A match without bots. sit() is a person whose browser is ready; what it gets sent does not matter here. */
+function alone(mode, map) {
+  const match = new Match({ map, mode, length: 600, rounds: 8, skill: -1, bots: false, ff: false }, 11);
+  const ready = h => { match.connect(h, () => {}, () => 0); match.wake(h); return h; };
+  const sit = (seat, id = `p${seat}`) => ready(match.sit(seat, { id, name: id, photo: '' }));
+  const run = seconds => { for (let i = 0; i < seconds / DT; i++) match.step(); };
+  const alive = () => match.players.filter(p => p.alive).map(p => p.id);
+  return { match, ready, sit, run, alive, go() { match.phaseEnd = match.t; match.step(); } };
+}
+
+test('without bots, a round is only for people', () => {
+  const { match, sit, run, alive, go } = alone('sabotage', 'stepwell'), { players } = match;
+  const people = [0, 3, 5].map(i => sit(i));
+  match.start();
+  assert.deepEqual(alive(), [0, 3, 5]);
+  assert.ok(players.every(p => !p.bot) && match.charge.by.net, 'someone who is there has the charge');
+
+  sit(7);
+  assert.deepEqual(alive(), [0, 3, 5, 7], 'before the round begins, a newcomer is in at once');
+  const off = [5, 7].map(i => players[i]);
+  assert.ok(Math.hypot(off[0].x - off[1].x, off[0].z - off[1].z) > 0.8, 'and not inside someone else');
+  go();
+  const late = sit(8);
+  assert.deepEqual(alive(), [0, 3, 5, 7], 'later they wait for the next round');
+
+  // Whoever has the charge loses the line, and later leaves: the charge stays in the game both times.
+  const { by } = match.charge, h = people.find(q => q.seat === by), other = players[by.id ? 0 : 3];
+  match.disconnect(h);
+  assert.ok(by.alive && !by.bot && !by.inv[5] && match.charge.state === 'dropped');
+  by.k = 4;
+  match.leave(h);
+  assert.ok(by.empty && !by.alive && !match.over);
+  assert.equal(match.phase, 'live');
+  match.leave(people.find(q => q.seat === other));
+  assert.equal(match.phase, 'over', 'nobody is left standing on that side');
+  assert.deepEqual(match.score, [0, 1]);
+
+  // Back in the same seat: the same person has their record, someone else a clean one.
+  other.k = 4;
+  other.money = by.money = 5000;
+  sit(by.id);
+  sit(other.id, 'someone else');
+  assert.deepEqual([by.k, by.money, other.k, other.money], [4, 5000, 0, 800]);
+  run(6);
+  assert.deepEqual(alive(), [0, 3, 5, 7, 8], 'the next round has everyone');
+  assert.equal(late.seat.name, 'p8');
+});
+
+test('without bots, the charge goes to someone at their controls', () => {
+  const { match, sit } = alone('sabotage', 'stepwell'), [here] = [0, 5].map(i => sit(i));
+  for (const i of [1, 2, 3, 4]) match.sit(i, { id: `p${i}`, name: `p${i}`, photo: '' }); // still loading
+  match.start();
+  for (let i = 0; i < 4; i++) {
+    assert.equal(match.charge.by, here.seat);
+    match.newRound(false);
+  }
+});
+
+test('without bots, only people at their controls come back after going down', () => {
+  const { match, ready, sit, run, alive } = alone('team', 'bottleyard'), { players } = match;
+  const people = [0, 5].map(i => sit(i));
+  match.start();
+  assert.deepEqual(alive(), [0, 5]);
+  match.kill(players[0], players[5], {});
+  run(3);
+  assert.deepEqual(alive(), [0, 5]);
+  match.disconnect(people[0]);
+  match.kill(players[0], players[5], {});
+  run(5);
+  assert.deepEqual(alive(), [5], 'away');
+  ready(people[0]);
+  assert.deepEqual(alive(), [0, 5], 'and back');
+  assert.equal(match.score[1], 2);
+  sit(1);
+  assert.deepEqual(alive(), [0, 1, 5], 'a newcomer is in at once');
+});
+
 /* Two people on a slow, uneven line, in a match where nobody else moves. Runs as fast as the computer can. */
 test('what someone hits on their own screen counts, also on a slow line', () => {
   const match = new Match({ map: 'bottleyard', mode: 'ffa', length: 600, skill: 0, ff: false, rounds: 8 }, 7);

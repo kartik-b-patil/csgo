@@ -13,6 +13,7 @@ const SEATS = 10;                                   // 0 to 4 start as Kiln, 5 t
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';  // no 0 and O, no 1, I and L
 const MOST_ROOMS = 40;
 const MODES = FL.MODES.filter(m => m.id !== 'range');
+const squad = m => (m.seat > 4 ? 1 : 0);
 
 class Room {
   constructor(lobby, code) {
@@ -21,7 +22,7 @@ class Room {
     this.host = null;
     this.members = []; // in the order they came
     this.away = new Set(); // people the host has sent away
-    this.set = { mode: 'sabotage', map: 'stepwell', skill: 1, len: 0, ff: false };
+    this.set = { mode: 'sabotage', map: 'stepwell', skill: 1, len: 0, ff: false }; // skill -1: no bots
     this.match = null;
     this.playing = false;
   }
@@ -31,7 +32,7 @@ class Room {
   at(seat) { return this.members.find(m => m.seat === seat); }
   /* A free seat in the smaller squad. */
   freeSeat() {
-    const count = [0, 1].map(sq => this.members.filter(m => (m.seat > 4 ? 1 : 0) === sq).length);
+    const count = [0, 1].map(sq => this.members.filter(m => squad(m) === sq).length);
     const order = count[1] < count[0] ? [5, 6, 7, 8, 9, 0, 1, 2, 3, 4] : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
     return order.find(i => !this.at(i));
   }
@@ -51,7 +52,7 @@ class Room {
     client.member = m;
     m.ready = false;
   }
-  /* Their seat is kept for a while; a bot plays for them. */
+  /* Their seat is kept for a while. A bot plays for them or, without bots, their body stands still. */
   detach(m) {
     m.client = null;
     m.ready = false;
@@ -68,6 +69,9 @@ class Room {
     if (m.client) m.client.member = null;
     if (this.host === m) this.host = this.members.find(o => o.client) || this.members[0] || null;
     if (!this.members.length) return this.close();
+    if (this.match && !this.match.over && !this.enough()) {
+      this.endMatch('There is nobody left to play against, so the match is over.');
+    }
     this.tell();
     this.tryStart();
   }
@@ -78,21 +82,22 @@ class Room {
 
   /* ---------- the match ---------- */
 
+  enough() { return FL.enough(this.set, this.members.map(m => m.seat)); }
   start() {
     const { mode, map, skill, len, ff } = this.set;
-    this.match = new Match({ mode, map, skill, ff, rounds: FL.LEN.rounds[len][1], length: FL.LEN.time[len][1] });
+    this.match = new Match({ mode, map, skill, bots: skill >= 0, ff, rounds: FL.LEN.rounds[len][1], length: FL.LEN.time[len][1] });
     for (const m of this.members) {
       m.hand = this.match.sit(m.seat, m.user);
       m.ready = false;
       this.begin(m);
     }
-    this.waiting = setTimeout(() => this.go(), this.lobby.loading); // bots play for whoever is not ready by then
+    this.waiting = setTimeout(() => this.go(), this.lobby.loading); // whoever is not ready by then comes in later
     this.tell();
   }
   /* Tell one browser which map to load and which seat is theirs. */
   begin(m) {
-    const { map, mode, size, rounds, length, skill, ff, freeze, time, fuse, seed } = this.match.o;
-    say(m.client, { t: 'begin', seat: m.seat, o: { map, mode, size, rounds, length, skill, ff, freeze, time, fuse, seed } });
+    const { map, mode, size, rounds, length, skill, bots, ff, freeze, time, fuse, seed } = this.match.o;
+    say(m.client, { t: 'begin', seat: m.seat, o: { map, mode, size, rounds, length, skill, bots, ff, freeze, time, fuse, seed } });
   }
   ready(m) {
     if (!this.match || m.ready) return;
@@ -140,6 +145,11 @@ class Room {
 
 const say = (client, message) => { if (client && client.ws.readyState === 1) client.ws.send(JSON.stringify(message)); };
 const refuse = (client, why) => say(client, { t: 'no', why });
+/* What someone wrote, as one line. No control characters, and none that turn the direction of the text around them. */
+const oneLine = text => {
+  const line = text.replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/gu, ' ').replace(/\s+/g, ' ').trim();
+  return /[\p{L}\p{N}\p{P}\p{S}]/u.test(line) ? [...line].slice(0, FL.LINE).join('') : ''; // there is something to see in it
+};
 
 /* What a browser can ask for. */
 const REQUESTS = {
@@ -177,6 +187,16 @@ const REQUESTS = {
     c.member.seat = seat;
     room.tell();
   },
+  /* A message during the match. Only the writer's own squad gets it; where everyone is for themselves there are no
+     squads, and all get it. It is passed on and forgotten. */
+  chat(c, { text }) {
+    const m = c.member, room = m && m.room, now = Date.now();
+    if (!room || !room.playing || !m.ready || typeof text !== 'string') return;
+    const line = oneLine(text), { teams } = MODES.find(q => q.id === room.set.mode);
+    if (!line || c.quiet > now + 4000) return; // five at once, then one a second
+    c.quiet = Math.max(c.quiet, now) + 1000;
+    for (const o of room.members) if (!teams || squad(o) === squad(m)) say(o.client, { t: 'chat', seat: m.seat, text: line });
+  },
   ping(c, { at, lag }) {
     const h = c.member && c.member.hand;
     if (h && Number.isFinite(lag)) h.seat.lag = Math.round(Math.min(999, Math.max(0, lag)));
@@ -193,13 +213,13 @@ const HOST = {
     const { maps } = MODES.find(m => m.id === next.mode);
     if (maps.includes(set.map)) next.map = set.map;
     if (!maps.includes(next.map)) [next.map] = maps;
-    if ([0, 1, 2, 3].includes(set.skill)) next.skill = set.skill;
+    if ([-1, 0, 1, 2, 3].includes(set.skill)) next.skill = set.skill;
     if ([0, 1, 2].includes(set.len)) next.len = set.len;
     if (typeof set.ff === 'boolean') next.ff = set.ff;
     room.set = next;
     room.tell();
   },
-  start(room) { if (!room.match) room.start(); },
+  start(room) { if (!room.match && room.enough()) room.start(); },
   stop(room) { if (room.match) { room.endMatch('The host ended the match.'); room.tell(); } },
   kick(room, { id }) {
     const m = room.members.find(o => o.user.id === id);
@@ -231,7 +251,7 @@ function createLobby({ auth, version = '', sameSite, keep = 60_000, loading = 30
       before.ws.close();
       dropped(before);
     }
-    const c = { ws, user, member: null, heard: Date.now(), tokens: 300, filled: Date.now(), misses: 0 };
+    const c = { ws, user, member: null, heard: Date.now(), tokens: 300, filled: Date.now(), misses: 0, quiet: 0 };
     lobby.clients.set(user.id, c);
     const room = [...lobby.rooms.values()].find(r => r.members.some(m => m.user.id === user.id));
     say(c, { t: 'hello', version, me: user, room: room ? room.code : null });
