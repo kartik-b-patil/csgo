@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const FILES = ['core', 'world', 'mapkit', 'nav', 'weapons', 'sim', 'bots',
+const FILES = ['core', 'looks', 'world', 'mapkit', 'nav', 'weapons', 'sim', 'bots',
   'maps/stepwell', 'maps/saltworks', 'maps/coldstore', 'maps/bottleyard', 'rules', 'wire'];
 
 for (const name of FILES) {

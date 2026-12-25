@@ -115,8 +115,8 @@
     /* score and sides */
     g: { pack: s => [s.round, s.rounds, s.score, s.sideOf, s.over ? 1 : 0, s.winner ?? null, s.star ? s.star.id : null], open(m, v) { [m.round, m.rounds, m.score, m.sideOf] = v; m.over = !!v[4]; m.winner = v[5]; m.star = v[6] === null ? null : m.players[v[6]]; for (const p of m.players) p.team = m.sideOf[p.squad]; } },
     h: { pack: s => s.history.map(q => [q.side, q.sq, q.why]), open(m, v) { m.history = v.map(([side, sq, why]) => ({ side, sq, why })); } },
-    /* who sits where: name, picture, and whether a person holds the seat. Without bots, the other seats are empty. */
-    n: { pack: s => s.players.map(p => [p.name, p.person ? 1 : 0, p.pic || '']), open(m, v) { v.forEach(([name, person, pic], i) => Object.assign(m.players[i], { name, person: !!person, pic, empty: !person && !m.o.bots })); } },
+    /* who sits where: name, picture, character, and whether a person holds the seat. Without bots, the other seats are empty. */
+    n: { pack: s => s.players.map(p => [p.name, p.person ? 1 : 0, p.pic || '', p.look]), open(m, v) { v.forEach(([name, person, pic, look], i) => Object.assign(m.players[i], { name, person: !!person, pic, look, empty: !person && !m.o.bots })); } },
     l: { pack: s => s.players.map(p => p.lag ?? null), open(m, v) { v.forEach((l, i) => { m.players[i].lag = l; }); } },
     c: { pack: s => { const C = s.charge; return C.state === 'none' ? null : [C.state, r3(C.x || 0), r3(C.y || 0), r3(C.z || 0), r3(C.yaw || 0), C.end || 0, C.t0 ?? null, C.site ? s.def.sites.indexOf(C.site) : null, C.by ? C.by.id : null, C.cutter ? C.cutter.id : null]; },
       open(m, v) { if (!v) { m.real = { state: 'none' }; return; } const [state, x, y, z, yaw, end, t0, site, by, cutter] = v, who = i => (i === null ? null : m.players[i]); m.real = { state, x, y, z, yaw, end, site: site === null ? null : m.def.sites[site], by: who(by), cutter: who(cutter) }; if (t0 !== null) m.real.t0 = t0; } },

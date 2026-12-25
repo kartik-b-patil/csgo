@@ -54,7 +54,7 @@
           ui.stop('There is a new version of the game', 'Reload the page to get it.', ui.btn('Reload', () => location.reload(), 'main'));
           break;
         case 'lost': this.out('The game server cannot be reached. Check your connection, then try again.'); break;
-        case 'signin': this.out('Please sign in again.'); break;
+        case 'signin': ui.greet(); this.out('Please sign in again.'); break;
         default: this.out(m.why); // not let in, or sent away
       }
     }
@@ -98,13 +98,19 @@
 
     /* Once, when the main menu is up: the person may have come through an invite link, or be back from signing in. */
     boot() {
-      const { net } = this, asked = new URLSearchParams(location.search), back = asked.get('signin');
+      const { net } = this, asked = new URLSearchParams(location.search), back = asked.get('signin'), failed = back === 'failed' && 'Signing in did not work. Please try again.';
       const [code] = /^[A-Z0-9]{6}$/i.exec(asked.get('room') || '') || [''];
+      let then = '';
+      try {
+        then = sessionStorage.getItem('fuseline.then');
+        sessionStorage.removeItem('fuseline.then');
+      } catch { /* storage is off */ }
       if (!code && !back) return;
       net.code = code.toUpperCase();
       this.address(net.code);
       if (!net.offered) this.forget('Playing online is not available right now. Please try the link again later.');
-      else if (back === 'failed') this.note = 'Signing in did not work. Please try again.';
+      else if (back && !code && then === 'character') return this.g.character.open(failed || '');
+      else if (failed) this.note = failed;
       this.friends();
       if (net.offered && net.me && net.code) this.enter();
     }
@@ -138,24 +144,31 @@
       if (!this.ui.is('friends')) return;
       const { me, code, offered } = this.net, note = this.note && h('p.warn', { role: 'status' }, this.note);
       const parts = !offered ? [] : this.opening ? [h('p.lead', { role: 'status' }, code ? `Joining room ${code}.` : 'Opening a room.')]
-        : me ? this.choose(me) : this.signIn(code);
+        : me ? this.choose(me) : this.signIn(code ? `You are invited to room ${code}. Sign in to join.`
+          : 'Up to ten people in one match, five a side. Bots can take the empty seats.', '', why => {
+          this.note = why;
+          if (!why && this.net.code) this.enter(); else this.draw();
+        });
       this.sheet.replaceChildren(...[note, ...parts].filter(Boolean));
     }
-    signIn(code) {
+    /* What a sheet needs to sign someone in. then: where to go on after coming back from Potato. done gets '', or why it did
+       not work, when no such trip was needed. */
+    signIn(lead, then, done) {
       const { net, ui } = this;
       const name = h('input', { type: 'text', maxLength: 18, required: true, placeholder: 'Any name', 'aria-label': 'Your name' });
       const guest = async e => {
         e.preventDefault();
-        this.note = await net.guest(name.value);
-        if (!this.note && net.code) this.enter(); else this.draw();
+        const why = await net.guest(name.value);
+        ui.greet();
+        done(why);
       };
       return [
-        h('p.lead', code ? `You are invited to room ${code}. Sign in to join.`
-          : 'Up to ten people in one match, five a side. Bots can take the empty seats.'),
-        net.online ? ui.btn('Sign in with Coditas', () => net.signIn(), 'main') : null,
+        h('p.lead', lead),
+        net.online ? ui.btn('Sign in with Coditas', () => net.signIn(then), 'main') : null,
         net.guests ? h('form.ask', { onsubmit: guest }, name, h('button.btn', 'Sign in as a guest')) : null,
         h('p.small', net.online ? 'You need a Coditas account. People in your room see your first name, the first letter of your last '
-          + 'name and your Google picture. The server does not save anything about you.'
+          + 'name, your Google picture and your character. The server keeps only the character you make, and your photo if you add '
+          + 'one, until you delete it.'
           : 'Signing in with Coditas is not set up on this copy of the game, so any name will do.'),
       ];
     }
@@ -169,7 +182,7 @@
         net.code = m[1].toUpperCase();
         this.enter();
       };
-      const out = async () => { await net.signOut(); this.forget(''); this.draw(); };
+      const out = async () => { await net.signOut(); ui.greet(); this.forget(''); this.draw(); };
       return [
         h('div.whoami', ui.face(me), h('strong', me.name), ui.btn('Sign out', out, 'small')),
         ui.btn('Create a room', () => { net.code = ''; this.enter(); }, 'main'),

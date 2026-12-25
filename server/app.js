@@ -1,4 +1,4 @@
-/* The web server: the game's own files, signing in and out, a health check, and the WebSocket for rooms.
+/* The web server: the game's own files, signing in and out, people's characters, a health check, and the WebSocket for rooms.
    The repo's other files (README, lab.yml, this folder) are not published. */
 'use strict';
 const crypto = require('node:crypto');
@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { PERSON, TRIP } = require('./auth.js');
+const { createPeople } = require('./people.js');
 const { createLobby } = require('./rooms.js');
 
 const ROOT = path.join(__dirname, '..');
@@ -60,8 +61,8 @@ async function readJson(req, most = 16384) {
   return JSON.parse(text);
 }
 
-/* auth: from auth.js. origin: the address people use, when it is known. The rest goes to rooms.js. */
-function createApp({ auth, origin = '', ...rest }) {
+/* auth: from auth.js. people: from people.js. origin: the address people use, when it is known. The rest goes to rooms.js. */
+function createApp({ auth, people = createPeople(), origin = '', ...rest }) {
   const home = origin && new URL(origin);
   /* A browser always says which page a request comes from. Only our own may sign people in or open a connection. */
   const sameSite = req => {
@@ -70,7 +71,10 @@ function createApp({ auth, origin = '', ...rest }) {
       return from === req.headers.host || from === home.host;
     } catch { return false; }
   };
-  const lobby = createLobby({ auth, version, sameSite, ...rest });
+  /* Who a request comes from, with their character, and whether they made it themselves. */
+  const own = id => ({ look: people.look(id), kept: people.has(id) });
+  const whoIs = (req, me = auth.read(req)) => me && { ...me, ...own(me.id) };
+  const lobby = createLobby({ whoIs, version, sameSite, ...rest });
 
   const secure = req => home.protocol === 'https:' || req.headers['x-forwarded-proto'] === 'https';
 
@@ -96,18 +100,39 @@ function createApp({ auth, origin = '', ...rest }) {
   }
 
   async function api(req, res, pathname) {
-    const unclear = () => json(req, res, 400, { why: 'This request was not understood.' });
+    // A request that is not read to its end leaves the connection in no state to be used again.
+    const unclear = () => json(req, res, 400, { why: 'This request was not understood.' }, req.complete ? {} : { Connection: 'close' });
     if (pathname === '/api/me' && req.method === 'GET') {
-      return json(req, res, 200, { online: auth.online, guests: auth.guests, version, me: auth.read(req) });
+      return json(req, res, 200, { online: auth.online, guests: auth.guests, version, me: whoIs(req) });
+    }
+    const [, of, key] = /^\/api\/photo\/([\w-]{16})\/([0-9a-f]{16})$/.exec(pathname) || [];
+    if (of && req.method === 'GET') { // for signed-in people who were told about it, in a room they share
+      const photo = auth.read(req) && people.photo(of, key);
+      return photo ? send(req, res, 200, 'image/jpeg', photo, { 'Cache-Control': 'private, max-age=86400' }) : json(req, res, 404, {});
     }
     if (req.method !== 'POST' || !sameSite(req) || !/^application\/json/.test(req.headers['content-type'] || '')) return unclear();
     if (pathname === '/api/signout') return json(req, res, 200, {}, { 'Set-Cookie': auth.cookie(PERSON, null, secure(req)) });
+    if (pathname === '/api/character') return character(req, res, unclear);
     if (pathname !== '/api/signin') return json(req, res, 404, {});
     const body = await readJson(req).catch(() => null);
     if (!body) return unclear();
     const me = auth.fromGuest(body.guest); // with only a name; everyone else signs in through /auth/login
     if (!me) return json(req, res, 401, { why: 'Please type a name first.' });
-    return json(req, res, 200, { me }, { 'Set-Cookie': auth.cookie(PERSON, me, secure(req)) });
+    return json(req, res, 200, { me: whoIs(req, me) }, { 'Set-Cookie': auth.cookie(PERSON, me, secure(req)) });
+  }
+  /* Keep someone's character: { look, photo }, with the photo as text, null for none, or left out when it stays the same.
+     Without a look, everything we have of it is deleted. */
+  async function character(req, res, unclear) {
+    const me = auth.read(req), body = await readJson(req, 100_000).catch(() => null);
+    if (!me) return json(req, res, 401, { me: null, why: 'Please sign in again.' });
+    if (!body || (body.photo && typeof body.photo !== 'string')) return unclear();
+    if (body.look === null) people.forget(me.id);
+    else if (!people.save(me.id, body.look, body.photo && Buffer.from(body.photo, 'base64'))) {
+      return json(req, res, 400, { why: 'This picture could not be used. Please try another one.' });
+    }
+    const now = own(me.id);
+    lobby.dress(me.id, now.look);
+    return json(req, res, 200, now);
   }
 
   const server = http.createServer((req, res) => {

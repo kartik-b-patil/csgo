@@ -42,7 +42,7 @@ class Match extends Sim {
     this.late = null; // damage held back while a shot is being judged in the past
     this.ids = 0;
     for (const p of this.players) {
-      Object.assign(p, { net: null, person: false, empty: !this.o.bots, pic: '', lag: null, bots: p.name,
+      Object.assign(p, { net: null, person: false, empty: !this.o.bots, pic: '', look: null, lag: null, bots: p.name,
         sitter: '', past: new Float64Array(PAST * 6), noted: 0 }); // sitter: who sat here last
     }
   }
@@ -58,6 +58,7 @@ class Match extends Sim {
     p.person = true;
     p.name = user.name;
     p.pic = user.photo || '';
+    p.look = user.look || null;
     this.people.add(h);
     if (p.empty) this.arrive(p, user); else for (const f of TALLY) p[f] = 0;
     return h;
@@ -92,7 +93,7 @@ class Match extends Sim {
     const p = h.seat;
     p.person = false;
     p.pic = '';
-    p.lag = null;
+    p.look = p.lag = null;
     this.people.delete(h);
     if (this.o.bots) { p.name = p.bots; return; }
     if (p.alive && !this.over) this.kill(p, null, {});

@@ -27,7 +27,13 @@ During a match, press Y or Enter to write to your squad. Only your own squad get
 
 People can join while a match is running. A dropped connection or a reload leads back to the same seat within a minute. A bot plays for them meanwhile or, without bots, their body stands still. Rooms live in the server's memory, so a deploy or a restart ends them.
 
-The server saves nothing about anyone. People in a room see each other's first name, the first letter of the last name and the Google picture. These travel in a signed cookie that lasts 30 days.
+People in a room see each other's first name, the first letter of the last name, the Google picture and the character. The name and the picture travel in a signed cookie that lasts 30 days. The server does not keep them.
+
+### Your character
+
+Choose **Your character** on the home screen to make the character that others see: body, skin tone, hair, beard and glasses. If you like, a photo of yourself becomes the face. Without one, the face is painted. The clothes stay in the colours of the two sides, and bots keep their masks and helmets on, so you can always tell people from bots.
+
+You have to be signed in, because the character stays with your account and comes along to every device. The server keeps it, and your photo if you add one, until you delete them on the same screen. Everyone in your matches sees both. The browser cuts the photo down to the face and makes it small before sending it, so the original never leaves your device. Place, date and other details that a camera adds are not kept. On your own machine the server forgets all characters when it stops.
 
 ### Set up sign-in
 
@@ -88,14 +94,16 @@ Keys, sensitivity, crosshair, picture quality and sound can be changed in Settin
 | `js/bots.js` | Bot aim, movement, buying and squad plans |
 | `js/mapkit.js`, `js/maps/` | The map builder and the maps |
 | `js/gl.js`, `js/textures.js`, `js/art.js`, `js/bake.js`, `js/render.js` | WebGL2 drawing, generated textures and baked light |
-| `js/models.js`, `js/actors.js`, `js/fx.js` | Weapon and character models, animation, smoke and fire |
+| `js/models.js`, `js/heads.js`, `js/actors.js`, `js/fx.js` | Weapon and character models, faces and hair, animation, smoke and fire |
 | `js/audio.js` | Every sound, made in code |
 | `js/ui.js`, `js/main.js` | Menus, heads-up display, input and the main loop |
 | `js/rules.js` | The modes and match lengths, shared by the menus and the server |
 | `js/net.js`, `js/lobby.js` | Signing in, the connection, and the room screens |
+| `js/character.js` | The screen where people make their character |
+| `js/looks.js` | What a character can look like, shared by the page and the server |
 | `js/chat.js` | Writing to your squad during an online match |
 | `js/wire.js`, `js/mirror.js` | The messages of an online match, and the browser's copy of it |
-| `server.js`, `server/` | The server: files, sign-in, rooms and the matches, which run on the game's own rules |
+| `server.js`, `server/` | The server: files, sign-in, characters, rooms and the matches, which run on the game's own rules |
 | `tests/` | Tests for the server: `npm test` |
 
 In an online match the server decides everything: browsers only send which keys are pressed. Your own movement and shots are shown at once and corrected if the server disagrees, and a shot is judged by what the shooter saw.

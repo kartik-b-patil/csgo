@@ -73,7 +73,7 @@ test('signing in with Potato', async t => {
     assert.deepEqual([r.status, r.to], [302, '/?signin=done&room=ABC234']);
     assert.deepEqual([...b.jar.keys()], ['fuseline'], 'the trip is over');
     const me = await b.me();
-    assert.deepEqual([me.name, me.photo, Object.keys(me).sort()], ['Asha R', PICTURE, ['id', 'name', 'photo']]);
+    assert.deepEqual([me.name, me.photo, Object.keys(me).sort()], ['Asha R', PICTURE, ['id', 'kept', 'look', 'name', 'photo']]);
     const kept = Buffer.from(b.jar.get('fuseline').split('.')[0], 'base64url').toString();
     assert.ok(!/@|uuid-1|Rao|token/.test(kept), kept);
   });

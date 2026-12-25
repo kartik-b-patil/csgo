@@ -88,12 +88,14 @@
     home() {
       this.clear(); const s = this.set, r = s.record, go = (o, l) => this.g.play({ ...s.setup, ...o });
       const quick = MODES.find(m => m.id === s.setup.mode) || MODES[0], q = quick.id === 'range' ? MODES[0] : quick, map = q.maps.includes(s.setup.map) ? s.setup.map : q.maps[0];
-      this.open('home', h('main.home', h('div.dip', { 'aria-hidden': 'true' }), this.mark(), h('p.lead', this.g.net.offered ? 'Round-based shooting with friends or bots.' : 'Round-based shooting against bots.'),
+      this.open('home', h('main.home', h('div.dip', { 'aria-hidden': 'true' }), this.mark(), this.hello = h('div.hello'),
         h('nav', { 'aria-label': 'Main menu' }, h('button.go', { type: 'button', 'data-first': true, onclick: () => go({ mode: q.id, map }) }, h('strong', 'Quick match'), h('span', q.name + ' on ' + FL.maps[map].name)),
-          this.g.net.offered ? this.btn('Play with friends', () => this.g.lobby.friends(), 'row') : null, this.btn('Set up a match', () => this.setup(), 'row'), this.btn('Shooting range', () => go({ mode: 'range', map: 'range' }), 'row'), this.btn('Armoury', () => this.armoury(), 'row'), this.btn('How to play', () => this.help(), 'row'), this.btn('Settings', () => this.settings(), 'row')),
+          this.g.net.offered ? this.btn('Play with friends', () => this.g.lobby.friends(), 'row') : null, this.g.net.offered ? this.btn('Your character', () => this.g.character.open(), 'row') : null, this.btn('Set up a match', () => this.setup(), 'row'), this.btn('Shooting range', () => go({ mode: 'range', map: 'range' }), 'row'), this.btn('Armoury', () => this.armoury(), 'row'), this.btn('How to play', () => this.help(), 'row'), this.btn('Settings', () => this.settings(), 'row')),
         h('p.record', r.played ? `${num(r.played)} ${r.played === 1 ? 'match' : 'matches'} played, ${num(r.won)} won, ${num(r.kills)} takedowns` : 'Use a mouse and keyboard if you can. Touch works too.')), { focus: false });
-      this.where = h('p.where'); this.stack[0].node.append(this.where);
+      this.where = h('p.where'); this.stack[0].node.append(this.where); this.greet();
     }
+    /* Under the name of the game: who is signed in, or else what this is. */
+    greet() { const { net, character } = this.g; if (this.hello) this.hello.replaceChildren(net.me ? character.badge() : h('p.lead', net.offered ? 'Round-based shooting with friends or bots.' : 'Round-based shooting against bots.')); }
     caption(t, b) { if (this.where && this.where.isConnected) this.where.replaceChildren(h('strong', t), h('span', b)); }
 
     setup() {

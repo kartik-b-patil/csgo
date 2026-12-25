@@ -48,6 +48,8 @@ class Room {
   /* Someone is back after their connection dropped, or after reloading the page. */
   attach(m, client) {
     clearTimeout(m.timer);
+    m.user = client.user;
+    if (m.hand) m.hand.seat.look = m.user.look; // they may have changed their character meanwhile
     m.client = client;
     client.member = m;
     m.ready = false;
@@ -230,14 +232,14 @@ const HOST = {
   },
 };
 
-/* auth: from auth.js. sameSite(req) says whether a request comes from our own page. keep and loading are in
-   milliseconds; tests make them shorter. */
-function createLobby({ auth, version = '', sameSite, keep = 60_000, loading = 30_000 }) {
+/* whoIs(req) says who a request comes from, and sameSite(req) whether it comes from our own page. keep and loading are
+   in milliseconds; tests make them shorter. */
+function createLobby({ whoIs, version = '', sameSite, keep = 60_000, loading = 30_000 }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8192, perMessageDeflate: false });
-  const lobby = { rooms: new Map(), keep, loading, clients: new Map(), upgrade, close };
+  const lobby = { rooms: new Map(), keep, loading, clients: new Map(), upgrade, dress, close };
 
   function upgrade(req, socket, head) {
-    const user = req.url.split('?')[0] === '/ws' && sameSite(req) ? auth.read(req) : null;
+    const user = req.url.split('?')[0] === '/ws' && sameSite(req) ? whoIs(req) : null;
     if (!user) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
@@ -282,6 +284,13 @@ function createLobby({ auth, version = '', sameSite, keep = 60_000, loading = 30
     const m = c.member;
     c.member = null;
     if (m && m.client === c) m.room.detach(m);
+  }
+  /* Someone changed their character: people who play with them see it from now on. */
+  function dress(id, look) {
+    const c = lobby.clients.get(id);
+    if (!c) return;
+    c.user.look = look;
+    if (c.member && c.member.hand) c.member.hand.seat.look = look;
   }
   /* Keeps connections open through proxies, and notices the ones that are dead. */
   const beat = setInterval(() => {

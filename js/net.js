@@ -7,7 +7,7 @@
 
   class Net {
     constructor() {
-      this.me = null;       // the person signed in: { id, name, photo }
+      this.me = null;       // the person signed in: { id, name, photo, look, kept }, see server/app.js
       this.online = false;  // the server can sign people in with their Coditas account
       this.guests = false;  // a name is enough; only on a developer's own machine
       this.version = '';    // of the game as this page loaded it
@@ -54,8 +54,12 @@
         return true;
       } catch { return false; }
     }
-    /* Off to Potato, Coditas' login service. It leads back to this page, and into the room in this.code. */
-    signIn() { location.href = `auth/login${this.code ? `?room=${this.code}` : ''}`; }
+    /* Off to Potato, Coditas' login service. It leads back to this page, and into the room in this.code. then: what to open
+       there instead, see boot() in lobby.js. */
+    signIn(then = '') {
+      try { sessionStorage.setItem('fuseline.then', then); } catch { /* storage is off */ }
+      location.href = `auth/login${this.code ? `?room=${this.code}` : ''}`;
+    }
     /* With only a name. Gives '' when it worked, or what went wrong. */
     async guest(name) {
       try {

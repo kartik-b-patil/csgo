@@ -3,11 +3,15 @@
 'use strict';
 (() => {
   const { M4, clamp, lerp, smooth, wrap, fwd, recoil, KILN, WEIR, MOVE } = FL, J = FL.JOINTS, V3 = (x, y, z) => [x, y, z];
-  const VS = `layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec4 aC; layout(location=3) in uvec4 aX; uniform mat4 uVP; uniform mat4 uB[16]; out vec3 vP; out vec3 vN; out vec4 vC; out vec3 vO; out float vE;
-void main(){ float w=float(aX.z)/255.; mat4 m=uB[aX.x]*(1.-w)+uB[aX.y]*w; vec4 p=m*vec4(aP,1.); vP=p.xyz; vN=mat3(m)*aN; vC=aC; vO=aP; vE=float(aX.w)/255.*8.; gl_Position=uVP*p; }`;
-  const FS = FL.GLSL.COMMON + `in vec3 vP; in vec3 vN; in vec4 vC; in vec3 vO; in float vE; out vec4 o; uniform vec3 uSH[4]; uniform vec4 uTint; uniform vec4 uGlaze; uniform float uRim; void main(){ vec3 N=normalize(vN); vec3 alb=vC.rgb*vC.rgb; float a=texture(uNoise,vO.xy*3.1+vO.z*1.7).r,b=texture(uNoise,vO.zy*9.+vO.x*5.).g; alb*=(.8+.4*a)*(.86+.28*b); alb=mix(alb,uTint.rgb,uTint.a); float g=vC.a*(.7+.6*b); if(uGlaze.a>0.){ float w=texture(uNoise,vec2(vO.y*1.9+vO.x*.7,.37)).r-.5,q=-vO.z-.015+w*.12+.012*sin(vO.y*95.+vO.x*60.),m=smoothstep(0.,.004,q),pool=smoothstep(.03,0.,q)*m,cr=texture(uNoise,vO.zy*5.+vO.x*3.).g; vec3 gl=uGlaze.rgb*(.72+.6*cr)*(1.-.45*pool); gl=mix(gl,gl*1.5+.03,smoothstep(.62,.8,texture(uNoise,vO.zy*2.3+.2).r)); alb=mix(alb,gl,m*.94); g=mix(g,.62,m); } vec3 E=max(vec3(0),uSH[0]+.6667*vec3(dot(uSH[1],N),dot(uSH[2],N),dot(uSH[3],N))); vec3 c=shade(alb,N,N,vP,E,g,1.,alb*vE); float r=pow(1.-max(0.,dot(N,normalize(uEye-vP))),3.); c+=E*r*uRim; o=outc(fog(c,vP)); }`;
+  const VS = `layout(location=0) in vec3 aP; layout(location=1) in vec4 aN; layout(location=2) in vec4 aC; layout(location=3) in uvec4 aX; uniform mat4 uVP; uniform mat4 uB[16]; out vec3 vP; out vec3 vN; out vec4 vC; out vec3 vO; out float vE; out float vF;
+void main(){ float w=float(aX.z)/255.; mat4 m=uB[aX.x]*(1.-w)+uB[aX.y]*w; vec4 p=m*vec4(aP,1.); vP=p.xyz; vN=mat3(m)*aN.xyz; vF=aN.w; vC=aC; vO=aP; vE=float(aX.w)/255.*8.; gl_Position=uVP*p; }`;
+  /* Skin with the picture of a face over the front of it, and hair. vF comes from the mesh: -1 is hair, 0 neither, 1 all picture.
+     Hair is seen from inside too, where it hangs past the face: there it is darker, and lit from the side we look at. */
+  const FACE_GLSL = `uniform sampler2D uFace; vec3 faced(vec3 alb, vec3 p, float f){ if(f<-.5){ vec2 q=vec2(atan(p.x,-p.z)*1.1+p.y*.9,p.y*.8); return alb*(.45+.6*texture(uNoise,q*vec2(4.,1.)).r+.6*texture(uNoise,q*vec2(15.,1.6)).g); } if(f<.03) return alb; vec3 c=pow(texture(uFace,vec2(.5-p.x/${FL.PIC.w},1.-(p.y-${FL.PIC.y})/${FL.PIC.h})).rgb,vec3(2.2)); return mix(alb,c,clamp((f-.08)/.9,0.,1.)); }`;
+  const FS = FL.GLSL.COMMON + FACE_GLSL + `in float vF; in vec3 vP; in vec3 vN; in vec4 vC; in vec3 vO; in float vE; out vec4 o; uniform vec3 uSH[4]; uniform vec4 uTint; uniform vec4 uGlaze; uniform float uRim; void main(){ vec3 N=normalize(vN); vec3 alb=vC.rgb*vC.rgb; float a=texture(uNoise,vO.xy*3.1+vO.z*1.7).r,b=texture(uNoise,vO.zy*9.+vO.x*5.).g; if(abs(vF)<.03) alb*=(.8+.4*a)*(.86+.28*b); alb=faced(alb,vO,vF); if(vF<-.5){ vec3 V=normalize(uEye-vP); float q=min(0.,dot(N,V)); N-=2.*q*V; alb*=1.-.5*smoothstep(0.,.3,-q); } alb=mix(alb,uTint.rgb,uTint.a); float g=vC.a*(.7+.6*b); if(uGlaze.a>0.){ float w=texture(uNoise,vec2(vO.y*1.9+vO.x*.7,.37)).r-.5,q=-vO.z-.015+w*.12+.012*sin(vO.y*95.+vO.x*60.),m=smoothstep(0.,.004,q),pool=smoothstep(.03,0.,q)*m,cr=texture(uNoise,vO.zy*5.+vO.x*3.).g; vec3 gl=uGlaze.rgb*(.72+.6*cr)*(1.-.45*pool); gl=mix(gl,gl*1.5+.03,smoothstep(.62,.8,texture(uNoise,vO.zy*2.3+.2).r)); alb=mix(alb,gl,m*.94); g=mix(g,.62,m); } vec3 E=max(vec3(0),uSH[0]+.6667*vec3(dot(uSH[1],N),dot(uSH[2],N),dot(uSH[3],N))); vec3 c=shade(alb,N,N,vP,E,g,1.,alb*vE); float r=pow(1.-max(0.,dot(N,normalize(uEye-vP))),3.); c+=E*r*uRim; o=outc(fog(c,vP)); }`;
   const DVS = 'layout(location=0) in vec3 aP; layout(location=3) in uvec4 aX; uniform mat4 uVP; uniform mat4 uB[16]; void main(){ float w=float(aX.z)/255.; gl_Position=uVP*(uB[aX.x]*(1.-w)+uB[aX.y]*w)*vec4(aP,1.); }';
-  const IFS = 'in vec3 vP; in vec3 vN; in vec4 vC; in vec3 vO; in float vE; out vec4 o; void main(){ vec3 N=normalize(vN),L=normalize(vec3(.75,.75,.35)); float d=max(0.,dot(N,L))*.95+.42+.25*max(0.,N.y); vec3 h=normalize(L+vec3(1.,0.,0.)); vec3 c=vC.rgb*vC.rgb*d*1.5+pow(max(0.,dot(N,h)),24.)*vC.a*.5+vC.rgb*vE*.3; c=c/(1.+c*.35); o=vec4(pow(c,vec3(.4545)),1.); }';
+  /* uL is where the light comes from, and how strong it is; uV is where we look from. */
+  const IFS = 'uniform sampler2D uNoise; ' + FACE_GLSL + 'in float vF; in vec3 vP; in vec3 vN; in vec4 vC; in vec3 vO; in float vE; out vec4 o; uniform vec4 uL; uniform vec3 uV; void main(){ vec3 N=normalize(vN),L=normalize(uL.xyz); float d=max(0.,dot(N,L))*.95+.42+.25*max(0.,N.y); vec3 h=normalize(L+uV); vec3 c=faced(vC.rgb*vC.rgb,vO,vF)*d*uL.w+pow(max(0.,dot(N,h)),24.)*vC.a*.5+vC.rgb*vE*.3; c=c/(1.+c*.35); o=vec4(pow(c,vec3(.4545)),1.); }';
   const HANDS = new Float32Array(16); // all zero: hides whatever it is applied to
 
   /* Elbow or knee: where the middle joint goes, bending towards the hint. */
@@ -15,6 +19,17 @@ void main(){ float w=float(aX.z)/255.; mat4 m=uB[aX.x]*(1.-w)+uB[aX.y]*w; vec4 p
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
   const setBone = (B, i, p, y, z) => { const m = B[i]; M4.bone(m, p[0], p[1], p[2], y[0], y[1], y[2], z[0], z[1], z[2]); return m; };
   const GUN = {}; // per weapon: support point, muzzle, magazine
+  /* Looks something up, and makes it when it is not there. Only the ones that were used last are kept. */
+  const keep = (map, key, most, make) => {
+    const v = map.get(key) || make(); map.delete(key); map.set(key, v); // the newest is last
+    if (map.size > most) { const [k, old] = map.entries().next().value; old.free(); map.delete(k); }
+    return v;
+  };
+  /* Characters that look the same share a body, and those with the same face share its picture. */
+  const bodyKey = (kind, look, woman, fine) => (look ? [kind, !!fine, look.skin, !!look.photo, ...Object.keys(FL.LOOKS).map(k => look[k])].join() : `${kind},${!!woman}`);
+  const faceKey = (look, fine) => [!!fine, look.body, look.skin, look.shade, look.photo ? 0 : look.beard].join();
+  /* Someone who stands still with empty hands. */
+  const AT_EASE = { yaw: 0, pitch: 0, vx: 0, vy: 0, vz: 0, duck: 0, ground: true, item: null, act: null, ease: true };
   const two = w => w && w.cls !== 'pistol' && w.cls !== 'melee' && w.cls !== 'nade' && w.cls !== 'charge';
 
   class Pose {
@@ -42,10 +57,11 @@ void main(){ float w=float(aX.z)/255.; mat4 m=uB[aX.x]*(1.-w)+uB[aX.y]*w; vec4 p
       if (act) { const c = at(0.3, 0, -0.62), q = Math.sin(t * 9) * 0.02; M4.trs(g, c[0] + R[0] * 0.1, c[1] + q, c[2] + R[2] * 0.1, p.yaw, -0.5, 0); L = [c[0] - R[0] * 0.12, c[1] - q, c[2] - R[2] * 0.12]; }
       else if (two(w)) { const T = p.reloadEnd ? clamp(1 - (p.reloadEnd - t) / w.rel, 0, 1) : 0; rel = T ? Math.sin(Math.min(1, T * 4) * 1.57) * Math.min(1, (1 - T) * 5) : 0; const q = at((w.cls === 'mg' ? 0.2 : 0.27) - this.kick * 0.05, 0.115, -0.06 - rel * 0.09 - run * 0.0 + this.kick * 0.012); M4.trs(g, q[0], q[1], q[2], p.yaw + rel * 0.35, this.pit - rel * 0.25 + this.kick * 0.09, rel * 0.35); const sup = I.sup || [0, 0.03, -0.24], mg = I.magAt || [0, -0.06, -0.11]; cup = true; let pt = sup; if (T && !w.shells) { const belt = [-0.05, -0.34, 0.12]; pt = T < 0.16 ? mix3(sup, mg, T / 0.16) : T < 0.4 ? mix3(mg, belt, (T - 0.16) / 0.24) : T < 0.66 ? mix3(belt, mg, (T - 0.4) / 0.26) : T < 0.74 ? mg : mix3(mg, sup, Math.min(1, (T - 0.74) / 0.16)); } else if (T) pt = mix3([0, 0, -0.02], [-0.05, -0.28, 0.1], 0.5 + 0.5 * Math.cos(T * 6.28)); this.lp = pt; L = M4.point(g, ...pt); }
       else if (w && w.cls === 'pistol') { const T = p.reloadEnd ? clamp(1 - (p.reloadEnd - t) / w.rel, 0, 1) : 0; rel = T ? Math.sin(Math.min(1, T * 4) * 1.57) * Math.min(1, (1 - T) * 5) : 0; const q = at(0.47 - this.kick * 0.05, 0.05, -0.05 - rel * 0.12 + this.kick * 0.03); M4.trs(g, q[0], q[1], q[2], p.yaw, this.pit + this.kick * 0.2 + rel * 0.3, rel * 0.5); gl = true; this.lp = T ? mix3([0, -0.01, -0.006], [-0.06, -0.24, 0.1], Math.sin(T * 3.1416)) : [0, -0.008, -0.008]; L = M4.point(g, ...this.lp); }
+      else if (p.ease) { const q = at(0.05, 0.255, -0.585); M4.trs(g, q[0], q[1], q[2], p.yaw + 0.15, -1.35, 0); L = at(0.02, -0.265, -0.585); }
       else { const sw = this.sw < 0.4 ? Math.sin(this.sw / 0.4 * 3.14) : 0, pin = p.pin ? 1 : 0, c = Math.sin(this.ph * 6.283) * run; const q = at(0.24 + sw * 0.3 + c * 0.12 - pin * 0.3, 0.22 - sw * 0.26, -0.24 + pin * 0.34 + (w && w.cls === 'charge' ? -0.06 : 0)); M4.trs(g, q[0], q[1], q[2], p.yaw + sw * 0.9, w && w.cls === 'melee' ? -0.55 + sw * 0.5 : 0, w && w.cls === 'melee' ? -0.2 : 0); const l = w && w.cls === 'charge' ? M4.point(g, -0.13, 0, 0) : at(0.2 - c * 0.14 + pin * 0.1, -0.24, -0.27 + pin * 0.12); L = l; gl = true; this.lp = null; }
       const C = B[1], sh = g2 => { const o = [g2 * 0.19, 0.31, 0]; return M4.point(C, ...o); }, SR = sh(1), SL = sh(-1), wr = act ? M4.point(g, 0.02, 0.0, 0.07) : M4.point(g, 0.02, -0.03, 0.078);
       const [er, hr] = ik(SR, wr, 0.29, 0.25, [R[0] * 0.55, -0.8, R[2] * 0.55]); setBone(B, 6, SR, sub(SR, er), [-A[0], 0.01, -A[2]]); setBone(B, 7, er, sub(er, hr), [-A[0], 0.2, -A[2]]); M4.copy(B[8], g);
-      let lm = null; if (cup) { lm = M4.make(); M4.mul(lm, g, M4.trs(M4.make(), this.lp[0], this.lp[1], this.lp[2])); M4.copy(B[5], lm); B[15].set(HANDS); } else if (gl) { lm = M4.make(); if (this.lp) M4.mul(lm, g, M4.trs(M4.make(), this.lp[0], this.lp[1], this.lp[2])); else M4.trs(lm, L[0], L[1], L[2], p.yaw, this.pit * 0.3 - 0.3, 0); M4.copy(B[15], lm); B[5].set(HANDS); } else { lm = M4.trs(M4.make(), L[0], L[1], L[2], p.yaw, -0.5, 0); M4.copy(B[15], lm); B[5].set(HANDS); }
+      let lm = null; if (cup) { lm = M4.make(); M4.mul(lm, g, M4.trs(M4.make(), this.lp[0], this.lp[1], this.lp[2])); M4.copy(B[5], lm); B[15].set(HANDS); } else if (gl) { lm = M4.make(); if (this.lp) M4.mul(lm, g, M4.trs(M4.make(), this.lp[0], this.lp[1], this.lp[2])); else M4.trs(lm, L[0], L[1], L[2], p.yaw, this.pit * 0.3 - 0.3, 0); M4.copy(B[15], lm); B[5].set(HANDS); } else { lm = M4.trs(M4.make(), L[0], L[1], L[2], p.yaw - (p.ease ? 0.15 : 0), p.ease ? -1.35 : -0.5, 0); M4.copy(B[15], lm); B[5].set(HANDS); }
       const wl = cup ? M4.point(lm, -0.03, -0.062, 0.085) : M4.point(lm, -0.02, -0.03, 0.078), [el, hl] = ik(SL, wl, 0.29, 0.25, [-R[0] * 0.5, -0.85, -R[2] * 0.5]); setBone(B, 3, SL, sub(SL, el), [-A[0], 0.01, -A[2]]); setBone(B, 4, el, sub(el, hl), [-A[0], 0.2, -A[2]]);
     }
     finish() { const m = Pose.t || (Pose.t = M4.make()); for (let i = 0; i < 16; i++) { const b = this.B[i], j = J[i]; if (!j) { this.skin.set(b, i * 16); continue; } M4.copy(m, b); m[12] -= b[0] * j[0] + b[4] * j[1] + b[8] * j[2]; m[13] -= b[1] * j[0] + b[5] * j[1] + b[9] * j[2]; m[14] -= b[2] * j[0] + b[6] * j[1] + b[10] * j[2]; this.skin.set(m, i * 16); } }
@@ -104,19 +120,83 @@ void main(){ float w=float(aX.z)/255.; mat4 m=uB[aX.x]*(1.-w)+uB[aX.y]*w; vec4 p
   /* ---------- drawing ---------- */
   Object.assign(FL.Renderer.prototype, {
     async initActors(step) {
-      const G = this.G, gl = G.gl, D = { TAPS: this.q.taps }, up = m => { const k = m.pack(); return { vao: G.vao(G.buf(k.vb), 24, [[0, 3, gl.FLOAT, false, 0], [1, 3, gl.BYTE, true, 12], [2, 4, gl.UNSIGNED_BYTE, true, 16], [3, 4, gl.UNSIGNED_BYTE, false, 20, true]], G.buf(k.ib, gl.ELEMENT_ARRAY_BUFFER)), n: k.n }; };
-      this.P.actor = G.program(VS, FS, D); this.P.actorZ = G.program(DVS, 'void main(){}'); this.P.icon = G.program(VS, IFS); this.mesh = { gun: {}, body: [], arms: [] }; for (const id of FL.GUNS) { const m = FL.buildGun(id); GUN[id] = { sup: m.sup, muzzle: m.muzzle, magAt: m.magAt }; let lo = [9, 9, 9], hi = [-9, -9, -9]; for (const v of m.v) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], v[0][i]); hi[i] = Math.max(hi[i], v[0][i]); } this.mesh.gun[id] = Object.assign(up(m), { lo, hi }); } await step(0.6); for (const k of [0, 1, 2]) this.mesh.body.push(up(FL.buildBody(k))); for (const k of [0, 1]) { const a = FL.buildArms(k); this.mesh.arms.push({ grip: up(a.grip), gripL: up(a.gripL), cup: up(a.cup), arm: up(a.arm) }); } this.one = new Float32Array(256); this.icons = this.makeIcons();
+      const G = this.G, gl = G.gl, D = { TAPS: this.q.taps }, up = this.upMesh = m => { const k = m.pack(), vb = G.buf(k.vb), ib = G.buf(k.ib, gl.ELEMENT_ARRAY_BUFFER), vao = G.vao(vb, 24, [[0, 3, gl.FLOAT, false, 0], [1, 4, gl.BYTE, true, 12], [2, 4, gl.UNSIGNED_BYTE, true, 16], [3, 4, gl.UNSIGNED_BYTE, false, 20, true]], ib); return { vao, n: k.n, free() { gl.deleteVertexArray(vao); gl.deleteBuffer(vb); gl.deleteBuffer(ib); } }; };
+      this.P.actor = G.program(VS, FS, D); this.P.actorZ = G.program(DVS, 'void main(){}'); this.P.icon = G.program(VS, IFS); this.mesh = { gun: {}, body: new Map(), arms: new Map() }; this.faces = new Map(); this.made = 0; this.noFace = G.tex(1, 1, { data: new Uint8Array(4) }); for (const id of FL.GUNS) { const m = FL.buildGun(id); GUN[id] = { sup: m.sup, muzzle: m.muzzle, magAt: m.magAt }; let lo = [9, 9, 9], hi = [-9, -9, -9]; for (const v of m.v) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], v[0][i]); hi[i] = Math.max(hi[i], v[0][i]); } this.mesh.gun[id] = Object.assign(up(m), { lo, hi }); } await step(0.6); for (const k of [0, 1, 2]) for (const woman of k < 2 ? [false, true] : [false]) this.bodyOf(k, null, woman); for (const k of [0, 1]) this.armsOf(k); this.one = new Float32Array(256); this.icons = this.makeIcons();
+    },
+    /* Takes small pictures without a background, w by h pixels. */
+    studio(w, h) {
+      const G = this.G, gl = G.gl, W = w * 2, H = h * 2, t = G.tex(W, H), z = G.depthTex(W, H, false), f = G.fbo([t], z), px = new Uint8Array(W * H * 4), P = this.P.icon, uNoise = this.tex.noise;
+      const [small, big] = [1, 2].map(k => Object.assign(document.createElement('canvas'), { width: w * k, height: h * k }).getContext('2d'));
+      return {
+        /* view: what the camera sees, as a matrix. light and from: where the light and the camera are. */
+        take(mesh, bones, view, light, from, face) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, W, H); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.clearColor(0, 0, 0, 1);
+          P.use().set({ uVP: view, uB: bones, uL: light, uV: from, uFace: face, uNoise }); gl.bindVertexArray(mesh.vao); gl.drawElements(gl.TRIANGLES, mesh.n, gl.UNSIGNED_SHORT, 0); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          const im = big.createImageData(W, H); for (let y = 0; y < H; y++) im.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); big.putImageData(im, 0, 0); small.clearRect(0, 0, w, h); small.imageSmoothingQuality = 'high'; small.drawImage(big.canvas, 0, 0, w, h); return small.canvas.toDataURL('image/png');
+        },
+        free() { gl.deleteFramebuffer(f); t.free(); z.free(); }
+      };
     },
     makeIcons() { // side pictures of everything you can hold
-      const G = this.G, gl = G.gl, W = 768, H = 288, t = G.tex(W, H), z = G.depthTex(W, H, false), f = G.fbo([t], z), out = {}, c = document.createElement('canvas'), P = this.P.icon; c.width = W / 2; c.height = H / 2; const g = c.getContext('2d'), c2 = document.createElement('canvas'); c2.width = W; c2.height = H; const g2 = c2.getContext('2d'), px = new Uint8Array(W * H * 4); gl.viewport(0, 0, W, H); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
-      for (const id of FL.GUNS) { const m = this.mesh.gun[id], w = m.hi[2] - m.lo[2], h = m.hi[1] - m.lo[1], pad = 1.06, s = Math.max(w / W, h / H, 0.24 / W) * pad, cz = (m.hi[2] + m.lo[2]) / 2, cy = (m.hi[1] + m.lo[1]) / 2, V = M4.look(M4.make(), 2, cy, cz, 0, cy, cz), O = M4.ortho(M4.make(), -s * W / 2, s * W / 2, -s * H / 2, s * H / 2, 0.5, 4); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); P.use(); this.one.set(M4.make(), 0); P.set({ uVP: M4.mul(M4.make(), O, V), uB: this.one }); gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px); const im = g2.createImageData(W, H); for (let y = 0; y < H; y++) im.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); g2.putImageData(im, 0, 0); g.clearRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(c2, 0, 0, c.width, c.height); out[id] = c.toDataURL('image/png'); }
-      gl.deleteFramebuffer(f); t.free(); z.free(); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clearColor(0, 0, 0, 1); return out;
+      const W = 768, H = 288, S = this.studio(W / 2, H / 2), out = {}; this.one.set(M4.make(), 0);
+      for (const id of FL.GUNS) { const m = this.mesh.gun[id], w = m.hi[2] - m.lo[2], h = m.hi[1] - m.lo[1], pad = 1.06, s = Math.max(w / W, h / H, 0.24 / W) * pad, cz = (m.hi[2] + m.lo[2]) / 2, cy = (m.hi[1] + m.lo[1]) / 2, V = M4.look(M4.make(), 2, cy, cz, 0, cy, cz), O = M4.ortho(M4.make(), -s * W / 2, s * W / 2, -s * H / 2, s * H / 2, 0.5, 4); out[id] = S.take(m, this.one, M4.mul(M4.make(), O, V), [0.75, 0.75, 0.35, 1.5], [1, 0, 0], this.noFace); }
+      S.free(); return out;
     },
-    /* scene.people: [{pose, kind, w}]  scene.things: [{id, m}] */
-    prepActors(S) { this.list = []; const o = new Float32Array(12), add = (mesh, skin, x, y, z, rim, tint, own) => { this.sh(x, y, z, o); const h = [[o[0], o[1], o[2]], [o[3], o[4], o[5]], [o[6], o[7], o[8]], [o[9], o[10], o[11]]].flat(); this.list.push({ mesh, skin, h: new Float32Array(h), rim, tint, d: Math.hypot(x - this.eye[0], z - this.eye[2]), lo: [x - 1.1, y - 1.3, z - 1.1], hi: [x + 1.1, y + 1.3, z + 1.1], own }); }, rigid = m => { const s = new Float32Array(256); s.set(m); return s; };
-      for (const q of S.people || []) { const B = q.pose.B[1], x = B[12], y = B[13], z = B[14]; add(this.mesh.body[q.kind], q.pose.skin, x, y, z, 0.35, q.tint, q.own); if (q.w && this.mesh.gun[q.w]) add(this.mesh.gun[q.w], rigid(q.pose.gun), x, y, z, 0.1, null, q.own); } for (const q of S.things || []) add(this.mesh.gun[q.id], rigid(q.m), q.m[12], q.m[13] + 0.2, q.m[14], 0.3, q.tint); },
-    drawActors(shadow) { const gl = this.G.gl, P = shadow ? this.P.actorZ : this.P.actor; if (!this.list.length) return; if (shadow) P.use().set({ uVP: this.dm }); else { this.env(P).set({ uGlaze: [0, 0, 0, 0] }); gl.enable(gl.CULL_FACE); } for (const a of this.list) { if (shadow ? a.d > 48 : a.own || !this.visible(a.lo, a.hi)) continue; P.put('uB', a.skin); if (!shadow) { P.put('uSH', a.h); P.put('uRim', a.rim); P.put('uTint', a.tint || [0, 0, 0, 0]); } gl.disable(gl.CULL_FACE); gl.bindVertexArray(a.mesh.vao); gl.drawElements(gl.TRIANGLES, a.mesh.n, gl.UNSIGNED_SHORT, 0); } },
-    drawView(L) { if (!L.length) return; const gl = this.G.gl, P = this.P.actor, pr = M4.make(), vp = M4.make(); M4.persp(pr, viewFov(this.T.w / this.T.h), this.T.w / this.T.h, 0.02, 12); M4.mul(vp, pr, this.view); this.env(P).set({ uVP: vp, uRim: 0.12, uTint: [0, 0, 0, 0] }); const o = this.sh(...this.eye, new Float32Array(12)); P.put('uSH', new Float32Array([o[0], o[1], o[2], o[3], o[4], o[5], o[6], o[7], o[8], o[9], o[10], o[11]])); gl.disable(gl.CULL_FACE); for (const [k, m, id] of L) { const mesh = k === 'gun' ? this.mesh.gun[id] : this.mesh.arms[L.team][k]; if (!mesh) continue; P.put('uGlaze', k === 'gun' && L.glaze && FL.W[id] && FL.W[id].cls !== 'nade' && FL.W[id].cls !== 'charge' ? [...L.glaze, 1] : [0, 0, 0, 0]); this.one.set(m, 0); P.put('uB', this.one); gl.bindVertexArray(mesh.vao); gl.drawElements(gl.TRIANGLES, mesh.n, gl.UNSIGNED_SHORT, 0); } }
+    /* The body of someone. look is a person's character; bots have none, and only say whether they are a woman. fine is for
+       close up. Bodies and faces are made when they are first needed. */
+    bodyOf(kind, look, woman, fine) {
+      return keep(this.mesh.body, bodyKey(kind, look, woman, fine), 30,
+        () => this.upMesh(FL.buildBody(kind, { woman: look ? look.body === 1 : woman, look, fine })));
+    },
+    /* The picture over the front of their head: the photo, or a painted face without one and until it has arrived. */
+    faceOf(look, fine) {
+      if (!look) return this.noFace;
+      const photo = look.photo && FL.photoOf(look.photo).picture, G = this.G, gl = G.gl;
+      return keep(this.faces, photo ? look.photo : faceKey(look, fine), 24, () => {
+        const c = photo || FL.paintFace(look, fine ? 2 : 1), t = G.tex(c.width, c.height, { mips: 7, min: gl.LINEAR_MIPMAP_LINEAR, aniso: 4 });
+        gl.bindTexture(gl.TEXTURE_2D, t.t); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.generateMipmap(gl.TEXTURE_2D);
+        return t;
+      });
+    },
+    /* The hands and sleeves that people see of themselves. skin: of bare hands. */
+    armsOf(kind, skin = '') {
+      return keep(this.mesh.arms, kind ? '1' : `0${skin}`, 8, () => {
+        const a = FL.buildArms(kind, skin), up = {};
+        for (const k in a) up[k] = this.upMesh(a[k]);
+        up.free = () => { for (const k in a) up[k].free(); };
+        return up;
+      });
+    },
+    /* The picture at this address is a different one now. */
+    newFace(where) {
+      const t = this.faces.get(where);
+      if (t) t.free();
+      this.faces.delete(where);
+    },
+    /* Body and face of someone in a picture. Making a new character takes a moment, so there is one for each picture at
+       most, and others keep a mask on until it is their turn. */
+    dressed({ kind, look, woman, fine }) {
+      const known = !look || (this.mesh.body.has(bodyKey(kind, look, woman, fine))
+        && (this.faces.has(faceKey(look, fine)) || (look.photo && FL.photoOf(look.photo).picture)));
+      if (!known && this.made++) return [this.bodyOf(kind, null, look.body === 1), this.noFace];
+      return [this.bodyOf(kind, look, woman, fine), this.faceOf(look, fine)];
+    },
+    /* Makes everyone in a match before it is shown. Their photos are asked for, and appear when they arrive. */
+    meet(people) {
+      for (const q of people) { this.made = 0; this.dressed(q); }
+    },
+    /* Head and shoulders of a character, for the menu. */
+    portrait(look, kind, size) {
+      const S = this.studio(size, size), P = new Pose().update(AT_EASE, 0, 0, 0, 1, 0), V = M4.look(M4.make(), 0.42, 1.68, -1.5, 0.012, 1.585, 0), O = M4.persp(M4.make(), 0.31, 1, 0.2, 5);
+      const out = S.take(this.bodyOf(kind, look, false, true), P.skin, M4.mul(O.slice(), O, V), [0.8, 0.75, -1, 1.15], [0.27, 0.06, -0.96], this.faceOf(look, true));
+      S.free(); return out;
+    },
+    /* scene.people: [{pose, kind, look, woman, fine, w}]  scene.things: [{id, m}]
+       scene.light: { sun, sky }, when everyone stands in this light instead of the light of the place */
+    prepActors(S) { this.list = []; this.made = 0; const o = new Float32Array(12), add = (mesh, skin, x, y, z, rim, tint, own, face = this.noFace) => { if (S.light) o.set(S.light.sky); else this.sh(x, y, z, o); const h = [[o[0], o[1], o[2]], [o[3], o[4], o[5]], [o[6], o[7], o[8]], [o[9], o[10], o[11]]].flat(); this.list.push({ mesh, skin, h: new Float32Array(h), rim, tint, d: Math.hypot(x - this.eye[0], z - this.eye[2]), lo: [x - 1.1, y - 1.3, z - 1.1], hi: [x + 1.1, y + 1.3, z + 1.1], own, face }); }, rigid = m => { const s = new Float32Array(256); s.set(m); return s; };
+      for (const q of S.people || []) { const B = q.pose.B[1], x = B[12], y = B[13], z = B[14]; const [body, face] = this.dressed(q); add(body, q.pose.skin, x, y, z, 0.35, q.tint, q.own, face); if (q.w && this.mesh.gun[q.w]) add(this.mesh.gun[q.w], rigid(q.pose.gun), x, y, z, 0.1, null, q.own); } for (const q of S.things || []) add(this.mesh.gun[q.id], rigid(q.m), q.m[12], q.m[13] + 0.2, q.m[14], 0.3, q.tint); },
+    drawActors(shadow) { const gl = this.G.gl, P = shadow ? this.P.actorZ : this.P.actor; if (!this.list.length) return; if (shadow) P.use().set({ uVP: this.dm }); else { this.env(P).set({ uGlaze: [0, 0, 0, 0] }); if (this.scene.light) P.set({ uSunC: this.scene.light.sun, uExp: 1 }); gl.enable(gl.CULL_FACE); } for (const a of this.list) { if (shadow ? a.d > 48 : a.own || !this.visible(a.lo, a.hi)) continue; P.put('uB', a.skin); if (!shadow) { P.put('uSH', a.h); P.put('uRim', a.rim); P.put('uTint', a.tint || [0, 0, 0, 0]); P.put('uFace', a.face); } gl.disable(gl.CULL_FACE); gl.bindVertexArray(a.mesh.vao); gl.drawElements(gl.TRIANGLES, a.mesh.n, gl.UNSIGNED_SHORT, 0); } },
+    drawView(L) { if (!L.length) return; const gl = this.G.gl, P = this.P.actor, pr = M4.make(), vp = M4.make(); M4.persp(pr, viewFov(this.T.w / this.T.h), this.T.w / this.T.h, 0.02, 12); M4.mul(vp, pr, this.view); this.env(P).set({ uVP: vp, uRim: 0.12, uTint: [0, 0, 0, 0], uFace: this.noFace }); const o = this.sh(...this.eye, new Float32Array(12)); P.put('uSH', new Float32Array([o[0], o[1], o[2], o[3], o[4], o[5], o[6], o[7], o[8], o[9], o[10], o[11]])); gl.disable(gl.CULL_FACE); for (const [k, m, id] of L) { const mesh = k === 'gun' ? this.mesh.gun[id] : this.armsOf(L.team, L.skin)[k]; if (!mesh) continue; P.put('uGlaze', k === 'gun' && L.glaze && FL.W[id] && FL.W[id].cls !== 'nade' && FL.W[id].cls !== 'charge' ? [...L.glaze, 1] : [0, 0, 0, 0]); this.one.set(m, 0); P.put('uB', this.one); gl.bindVertexArray(mesh.vao); gl.drawElements(gl.TRIANGLES, mesh.n, gl.UNSIGNED_SHORT, 0); } }
   });
-  Object.assign(FL, { Pose, ViewModel, GUN_AT: GUN, viewFov });
+  Object.assign(FL, { Pose, ViewModel, AT_EASE, GUN_AT: GUN, viewFov });
 })();

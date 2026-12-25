@@ -2,8 +2,8 @@
 
    People sign in with Potato, Coditas' login service (https://potato.coditas.org/docs/auth), which asks Google who
    they are. Potato sends them back with a code, the server uses it to ask Potato for their name and picture, and hands
-   the browser a signed cookie. Nothing about anyone is stored on the server: the name and the picture travel inside
-   that cookie. */
+   the browser a signed cookie. The name and the picture travel inside that cookie, and the server does not keep them.
+   What it does keep is the character someone makes: see people.js. */
 'use strict';
 const crypto = require('node:crypto');
 const fs = require('node:fs');
