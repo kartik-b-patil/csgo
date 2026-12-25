@@ -4,10 +4,13 @@ name: csgo                    # the address: https://csgo.coditas.net
 runtime: node22
 
 build:
-  install: npm ci             # nothing to install (no dependencies), but the lab needs an install step
+  install: npm ci             # only ws, for the connections of online matches
 
 services:
   web:
-    start: node server.js     # serves the game's own files and /health, nothing else
+    start: node server.js     # the game's files, sign-in and online matches
     port: 3000
     healthcheck: /health
+
+# Playing online needs POTATO_CLIENT_ID and POTATO_CLIENT_SECRET, set in the lab. They are not under secrets here, because
+# the game deploys without them too, and then runs against bots only. See "Set up sign-in" in the README.

@@ -4,9 +4,14 @@
   "private": true,
   "description": "Fuseline, a round-based tactical shooter for the browser",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "dev": "DEV_SIGN_IN=1 node --env-file-if-exists=.env server.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
   }
 }

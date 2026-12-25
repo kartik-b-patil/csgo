@@ -2,7 +2,7 @@
    readouts around the edge of the screen. The game loop in main.js feeds it. */
 'use strict';
 (() => {
-  const { W, GEAR, SHOP, LADDER, KILN, WEIR, clamp, lerp, wrap, yawTo } = FL;
+  const { W, GEAR, SHOP, LADDER, KILN, WEIR, MODES, LEN, buildMap, clamp, lerp, wrap, yawTo } = FL;
   const NS = 'http://www.w3.org/2000/svg', $ = s => document.querySelector(s);
   /* h('div.cls#id', {props}, children) */
   const h = (tag, props, ...kids) => {
@@ -29,14 +29,6 @@
   };
   const ico = (n, cls = '') => { const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ico ' + cls); s.setAttribute('aria-hidden', 'true'); s.setAttribute('fill', 'currentColor'); s.innerHTML = P[n]; return s; };
   const SIDE = [{ name: 'Kiln', cls: 'kiln' }, { name: 'Weir', cls: 'weir' }], mmss = s => { s = Math.max(0, Math.ceil(s)); return (s / 60 | 0) + ':' + String(s % 60).padStart(2, '0'); }, num = n => Math.round(n).toLocaleString('en-US');
-  const MODES = [
-    { id: 'sabotage', name: 'Sabotage', maps: ['stepwell', 'saltworks'], teams: true, rounds: true, line: 'Kiln plants a fuse charge at A or B. Weir stops them, or cuts the line in time.' },
-    { id: 'extraction', name: 'Extraction', maps: ['coldstore'], teams: true, rounds: true, line: 'Weir finds the keepers and walks them out. Kiln holds them until the clock runs down.' },
-    { id: 'team', name: 'Team deathmatch', maps: ['bottleyard', 'stepwell', 'saltworks', 'coldstore'], teams: true, line: 'Two squads, instant returns, free weapons. Most takedowns wins.' },
-    { id: 'ffa', name: 'Free for all', maps: ['bottleyard', 'stepwell', 'saltworks', 'coldstore'], line: 'Everyone for themselves. Free weapons and instant returns.' },
-    { id: 'ladder', name: 'Ladder', maps: ['bottleyard', 'stepwell', 'saltworks', 'coldstore'], line: 'Each takedown hands you the next weapon. First to finish with the blade wins.' },
-    { id: 'range', name: 'Range', maps: ['range'], line: 'Every weapon, endless ammo and targets that never complain.' }];
-  const LEN = { rounds: [['Short', 8], ['Standard', 12], ['Long', 24]], time: [['Short', 180], ['Standard', 360], ['Long', 600]] };
   const KEYS = [['fwd', 'Move forward', 'KeyW'], ['back', 'Move back', 'KeyS'], ['left', 'Move left', 'KeyA'], ['right', 'Move right', 'KeyD'], ['jump', 'Jump', 'Space'], ['duck', 'Crouch', 'KeyC'], ['walk', 'Walk quietly', 'ShiftLeft'], ['fire', 'Fire', 'Mouse0'], ['alt', 'Scope or second attack', 'Mouse2'], ['reload', 'Reload', 'KeyR'], ['use', 'Use, plant, cut', 'KeyE'], ['last', 'Last weapon', 'KeyQ'], ['drop', 'Drop weapon', 'KeyG'], ['buy', 'Shop', 'KeyB'], ['inspect', 'Inspect weapon', 'KeyF'], ['score', 'Score table', 'Tab'], ['radio', 'Squad orders', 'KeyZ'], ['follow', 'Tell squad to follow', 'KeyX'], ['s1', 'Main weapon', 'Digit1'], ['s2', 'Sidearm', 'Digit2'], ['s3', 'Blade', 'Digit3'], ['s4', 'Throwables', 'Digit4'], ['s5', 'Fuse charge', 'Digit5'], ['nflash', 'Flash', 'Digit6'], ['nsmoke', 'Smoke', 'Digit7'], ['nfrag', 'Frag', 'Digit8'], ['nburner', 'Burner', 'Digit9'], ['ndecoy', 'Decoy', 'Digit0']];
   const keyName = c => !c ? 'None' : c.startsWith('Key') ? c.slice(3) : c.startsWith('Digit') ? c.slice(5) : ({ Mouse0: 'Left click', Mouse1: 'Middle click', Mouse2: 'Right click', Mouse3: 'Mouse 4', Mouse4: 'Mouse 5', ShiftLeft: 'Shift', ShiftRight: 'Right Shift', ControlLeft: 'Ctrl', ControlRight: 'Right Ctrl', AltLeft: 'Alt', Space: 'Space', Tab: 'Tab', CapsLock: 'Caps Lock', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Backquote: '`' })[c] || c.replace('Numpad', 'Pad ');
   const COLORS = [['Lime', '#b9ff66'], ['Bone', '#fff3dd'], ['Sky', '#7df3ff'], ['Pink', '#ff86dc'], ['Yellow', '#ffe75c'], ['Red', '#ff5a4d']];
@@ -51,7 +43,6 @@
     if (!o.bare) { g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `800 ${Math.round(7 * px)}px "Sofia Sans Extra Condensed", sans-serif`; for (const s of d.sites || []) { if (s.id.length > 1 || d.mode === 'extraction') continue; const [x0, z0, x1, z1] = s.r; g.fillStyle = 'rgba(194,74,34,.32)'; g.fillRect(x0 * px, z0 * px, (x1 - x0) * px, (z1 - z0) * px); g.fillStyle = o.ink || '#8f2f10'; g.fillText(s.id, (x0 + x1) / 2 * px, (z0 + z1) / 2 * px); } for (const r of d.rescue || []) { g.fillStyle = 'rgba(19,121,124,.4)'; g.fillRect(r[0] * px, r[1] * px, (r[2] - r[0]) * px, (r[3] - r[1]) * px); } }
     return c;
   };
-  const CACHE = {}, buildMap = id => { if (CACHE[id]) return CACHE[id]; const def = FL.maps[id], k = new FL.Kit(def); def.build(k); k.world.build(); const nav = new FL.Nav(k.world, def.w, def.d, def.spawns.flat()); return CACHE[id] = { def, k, nav }; };
 
   class UI {
     constructor(game) {
@@ -62,6 +53,11 @@
     get set() { return this.g.set; }
     btn(label, onclick, cls = '', o = {}) { return h('button.btn' + (cls ? '.' + cls : ''), { type: 'button', onclick: e => { this.g.snd('tick'); onclick(e); }, onpointerenter: () => this.g.snd('hover'), ...o }, label); }
     pic(id, cls = '') { if (id === 'vest' || id === 'helm') return h('span.pic.gear' + (cls ? '.' + cls : ''), ico(id === 'vest' ? 'shield' : 'shieldh')); const src = this.icons[id]; return h('span.pic' + (cls ? '.' + cls : ''), src ? h('img', { src, alt: '', draggable: false }) : ''); }
+    /* A person's picture, or the first letter of their name. */
+    face(who) {
+      const letter = () => h('span.face', { 'aria-hidden': 'true' }, [...who.name][0] || '?'); if (!who.photo) return letter();
+      const img = h('img.face', { alt: '', referrerPolicy: 'no-referrer', onerror: () => img.replaceWith(letter()), src: who.photo }); return img;
+    }
     sil(id, cls = '') { return h('span.sil' + (cls ? '.' + cls : ''), { style: { '--m': `url(${this.icons[id] || ''})` } }); }
     choice(name, opts, get, put, cls = '') { const row = h('div.choice' + (cls ? '.' + cls : ''), { role: 'radiogroup', 'aria-label': name }), draw = () => row.replaceChildren(...opts.map(([label, v, extra]) => { const on = get() === v; return h('button.opt' + (on ? '.on' : ''), { type: 'button', role: 'radio', 'aria-checked': String(on), onclick: () => { this.g.snd('tick'); put(v); draw(); } }, extra || null, h('span', label)); })); draw(); row.draw = draw; return row; }
     slider(label, key, min, max, step, fmt = v => v, obj = this.set, after) { const out = h('output', fmt(obj[key])), id = 'r' + key + (this.uid = (this.uid || 0) + 1), i = h('input', { type: 'range', id, min, max, step, value: obj[key], oninput: () => { obj[key] = +i.value; out.textContent = fmt(+i.value); fill(); this.g.saved(); after && after(); } }), fill = () => i.style.setProperty('--v', (i.value - min) / (max - min) * 100 + '%'); i.value = obj[key]; fill(); return h('div.field', h('label', { htmlFor: id }, label), i, out); }
@@ -76,6 +72,8 @@
     open(name, node, o = {}) { const p = { name, node, ...o }; this.stack.push(p); if (this.stack.length > 1) this.stack[this.stack.length - 2].node.inert = true; this.root.append(node); document.body.dataset.ui = name; requestAnimationFrame(() => { const f = node.querySelector('[autofocus],[data-first]') || (o.focus !== false && node.querySelector('button')); if (f && !this.g.locked) f.focus({ preventScroll: true }); }); return p; }
     close(name) { const i = name ? this.stack.findIndex(p => p.name === name) : this.stack.length - 1; if (i < 0) return; for (const p of this.stack.splice(i)) { p.node.remove(); if (p.gone) p.gone(); } const t = this.stack[this.stack.length - 1]; if (t) t.node.inert = false; if (t) document.body.dataset.ui = t.name; else delete document.body.dataset.ui; }
     clear() { while (this.stack.length) this.close(); }
+    /* Esc: a sheet can say what going back means (back: a function), or that there is no going back (back: null). */
+    back() { const { back } = this.stack.at(-1); if (back) back(); else if (back !== null) this.close(); }
     get top() { const t = this.stack[this.stack.length - 1]; return t ? t.name : ''; }
     is(name) { return this.stack.some(p => p.name === name); }
     panel(title, body, foot, cls = '', back = () => this.close()) { return h('section.sheet' + (cls ? '.' + cls : ''), { 'aria-label': title }, h('header', back ? h('button.icon', { type: 'button', 'aria-label': 'Back', onclick: () => { this.g.snd('tick'); back(); } }, ico('back')) : null, h('h2', title)), h('div.body', body), foot ? h('footer', foot) : null); }
@@ -85,14 +83,14 @@
       if (!on) { const L = this.load; if (L) { this.load = null; L.node.classList.add('done'); setTimeout(() => L.node.remove(), 450); } return; }
       if (!this.load) { const t = h('p', { role: 'status' }), n = h('div.loading', h('div', this.mark(), t)); document.body.append(n); this.load = { node: n, t }; } this.load.node.style.setProperty('--f', f); if (text) this.load.t.textContent = text;
     }
-    stop(title, text) { this.loading(false); this.clear(); this.root.append(h('div.scrim', h('section.sheet.note', h('header', h('h2', title)), h('div.body', h('p', text))))); }
+    stop(title, text, act) { this.loading(false); this.clear(); this.root.append(h('div.scrim', h('section.sheet.note', h('header', h('h2', title)), h('div.body', h('p', text)), act ? h('footer', act) : null))); }
 
     home() {
       this.clear(); const s = this.set, r = s.record, go = (o, l) => this.g.play({ ...s.setup, ...o });
       const quick = MODES.find(m => m.id === s.setup.mode) || MODES[0], q = quick.id === 'range' ? MODES[0] : quick, map = q.maps.includes(s.setup.map) ? s.setup.map : q.maps[0];
-      this.open('home', h('main.home', h('div.dip', { 'aria-hidden': 'true' }), this.mark(), h('p.lead', 'Round-based shooting against bots.'),
+      this.open('home', h('main.home', h('div.dip', { 'aria-hidden': 'true' }), this.mark(), h('p.lead', this.g.net.offered ? 'Round-based shooting with friends or bots.' : 'Round-based shooting against bots.'),
         h('nav', { 'aria-label': 'Main menu' }, h('button.go', { type: 'button', 'data-first': true, onclick: () => go({ mode: q.id, map }) }, h('strong', 'Quick match'), h('span', q.name + ' on ' + FL.maps[map].name)),
-          this.btn('Set up a match', () => this.setup(), 'row'), this.btn('Shooting range', () => go({ mode: 'range', map: 'range' }), 'row'), this.btn('Armoury', () => this.armoury(), 'row'), this.btn('How to play', () => this.help(), 'row'), this.btn('Settings', () => this.settings(), 'row')),
+          this.g.net.offered ? this.btn('Play with friends', () => this.g.lobby.friends(), 'row') : null, this.btn('Set up a match', () => this.setup(), 'row'), this.btn('Shooting range', () => go({ mode: 'range', map: 'range' }), 'row'), this.btn('Armoury', () => this.armoury(), 'row'), this.btn('How to play', () => this.help(), 'row'), this.btn('Settings', () => this.settings(), 'row')),
         h('p.record', r.played ? `${num(r.played)} ${r.played === 1 ? 'match' : 'matches'} played, ${num(r.won)} won, ${num(r.kills)} takedowns` : 'Use a mouse and keyboard if you can. Touch works too.')), { focus: false });
       this.where = h('p.where'); this.stack[0].node.append(this.where);
     }
@@ -146,10 +144,10 @@
     }
 
     pause() {
-      const g = this.g, s = g.sim; this.open('pause', h('div.scrim', this.panel('Paused', h('nav.stackd', this.btn('Carry on', () => g.resume(), 'main', { 'data-first': true }), this.btn('Settings', () => this.settings(), 'row'), this.btn('How to play', () => this.help(), 'row'), document.fullscreenEnabled ? this.btn('Full screen', () => g.full(), 'row') : null, this.btn(s.o.mode === 'range' ? 'Leave the range' : 'Leave the match', () => (s.over || s.o.mode === 'range' ? g.leave() : this.sure()), 'row')), null, 'slim', () => g.resume())));
+      const g = this.g, s = g.sim, L = s.online ? g.lobby : null; this.open('pause', h('div.scrim', this.panel(L ? 'Menu' : 'Paused', h('nav.stackd', this.btn('Carry on', () => g.resume(), 'main', { 'data-first': true }), L && L.room ? L.copyButton('row') : null, this.btn('Settings', () => this.settings(), 'row'), this.btn('How to play', () => this.help(), 'row'), document.fullscreenEnabled ? this.btn('Full screen', () => g.full(), 'row') : null, L && L.host ? this.btn('End the match for everyone', () => g.net.send({ t: 'stop' }), 'row') : null, this.btn(s.o.mode === 'range' ? 'Leave the range' : 'Leave the match', () => (s.over || s.o.mode === 'range' ? g.leave() : this.sure()), 'row')), null, 'slim', () => g.resume())));
     }
-    sure() { this.open('sure', h('div.scrim', this.panel('Leave this match?', h('p', 'The score so far will be lost.'), [this.btn('Stay', () => this.close(), 'main', { 'data-first': true }), this.btn('Leave', () => this.g.leave())], 'slim'))); }
-    tap(text) { if (this.is('tap')) return; this.open('tap', h('button.tap', { type: 'button', onclick: () => { this.close('tap'); this.g.resume(); } }, h('strong', text), h('span', 'Esc pauses at any time'))); }
+    sure() { const L = this.g.sim.online ? this.g.lobby : null; this.open('sure', h('div.scrim', this.panel('Leave this match?', h('p', L ? 'A bot takes your seat. The invite link brings you back.' : 'The score so far will be lost.'), [this.btn('Stay', () => this.close(), 'main', { 'data-first': true }), this.btn('Leave', () => (L ? L.quit() : this.g.leave()))], 'slim'))); }
+    tap(text) { if (this.is('tap')) return; this.open('tap', h('button.tap', { type: 'button', onclick: () => { this.close('tap'); this.g.resume(); } }, h('strong', text), h('span', this.g.sim.online ? 'Esc opens the menu' : 'Esc pauses at any time'))); }
 
     /* ---------- shop ---------- */
     shop() {
@@ -171,8 +169,8 @@
     /* ---------- score table ---------- */
     table(end) {
       const g = this.g, s = g.sim, round = s.o.mode === 'sabotage' || s.o.mode === 'extraction', solo = s.o.mode === 'ffa' || s.o.mode === 'ladder', my = g.own ? g.own.squad : 0;
-      const row = (p, money) => h('tr' + (p === g.me || p.own ? '.me' : '') + (p.alive || end ? '' : '.out'), h('th', { scope: 'row' }, h('span', p.name), s.star === p && end ? ico('star') : null), money !== undefined ? h('td.m', money === null ? '' : num(p.money)) : null, s.o.mode === 'ladder' ? h('td', p.level + 1 + ' of ' + LADDER.length) : null, ...[p.k, p.d, p.a].map(v => h('td', String(v))), h('td', p.k ? Math.round(p.hs / p.k * 100) + '%' : ''), h('td', num(p.dealt)), round ? h('td', String(p.mvp)) : null, h('td', String(p.pts)));
-      const head = m => h('thead', h('tr', h('th', { scope: 'col' }, 'Player'), m ? h('th', 'Credits') : null, s.o.mode === 'ladder' ? h('th', 'Weapon') : null, h('th', 'Takedowns'), h('th', 'Downs'), h('th', 'Assists'), h('th', 'Heads'), h('th', 'Damage'), round ? h('th', 'Stars') : null, h('th', 'Points')));
+      const row = (p, money) => h('tr' + (p === g.me || p.own ? '.me' : '') + (p.alive || end ? '' : '.out'), h('th', { scope: 'row' }, s.online && p.person ? this.face({ name: p.name, photo: p.pic }) : null, h('span', p.name), s.online && !p.person ? h('small', 'bot') : null, s.star === p && end ? ico('star') : null), money !== undefined ? h('td.m', money === null ? '' : num(p.money)) : null, s.o.mode === 'ladder' ? h('td', p.level + 1 + ' of ' + LADDER.length) : null, ...[p.k, p.d, p.a].map(v => h('td', String(v))), h('td', p.k ? Math.round(p.hs / p.k * 100) + '%' : ''), h('td', num(p.dealt)), round ? h('td', String(p.mvp)) : null, h('td', String(p.pts)), s.online ? h('td', p.person && p.lag !== null ? p.lag + ' ms' : '') : null);
+      const head = m => h('thead', h('tr', h('th', { scope: 'col' }, 'Player'), m ? h('th', 'Credits') : null, s.o.mode === 'ladder' ? h('th', 'Weapon') : null, h('th', 'Takedowns'), h('th', 'Downs'), h('th', 'Assists'), h('th', 'Heads'), h('th', 'Damage'), round ? h('th', 'Stars') : null, h('th', 'Points'), s.online ? h('th', 'Ping') : null));
       const by = (a, b) => (s.o.mode === 'ladder' ? b.level - a.level : 0) || b.pts - a.pts || b.k - a.k; if (solo) return h('table', head(false), h('tbody', s.players.slice().sort(by).map(p => row(p))));
       return h('div.squads', [my, 1 - my].map(sq => { const side = s.sideOf[sq], L = s.players.filter(p => p.squad === sq).sort(by); return h('div.' + SIDE[side].cls, h('h3', ico(SIDE[side].cls), SIDE[side].name, h('b', String(s.score[sq]))), h('table', head(round), h('tbody', L.map(p => row(p, round ? (sq === my || end ? 1 : null) : undefined))))); }), round && s.history.length ? h('ol.rounds', { 'aria-label': 'Rounds so far' }, s.history.map((r, i) => h('li.' + SIDE[r.side].cls, { title: `Round ${i + 1}: ${SIDE[r.side].name}` }, ico({ kill: 'down', time: 'clock', boom: 'boom', cut: 'cut', rescue: 'keeper' }[r.why])))) : null);
     }
@@ -181,7 +179,7 @@
     result() {
       const g = this.g, s = g.sim, solo = s.o.mode === 'ffa' || s.o.mode === 'ladder', won = solo ? s.star.own : s.winner === g.own.squad, draw = s.winner < 0, place = solo ? s.players.slice().sort((a, b) => (s.o.mode === 'ladder' ? b.level - a.level : 0) || b.k - a.k).indexOf(g.own) + 1 : 0;
       const title = draw ? 'A draw' : solo ? (won ? 'You win' : s.star.name + ' wins') : won ? 'Your squad wins' : 'Your squad loses', o = g.own, line = solo ? `You came ${place}${['th', 'st', 'nd', 'rd'][place > 3 || place < 1 ? 0 : place]} of ${s.players.length}, with ${o.k} takedowns.` : `${s.score[o.squad]} to ${s.score[1 - o.squad]}. You had ${o.k} takedowns and ${o.a} assists.`;
-      this.score(false); this.open('result', h('div.scrim', this.panel(title, [h('p.lead', line), this.table(true)], [this.btn('Play again', () => g.play(g.last), 'main', { 'data-first': true }), this.btn('Change the match', () => { g.leave(); this.setup(); }), this.btn('Main menu', () => g.leave())], 'big.' + (draw ? 'even' : won ? 'won' : 'lost'), null)));
+      this.score(false); this.open('result', h('div.scrim', this.panel(title, [h('p.lead', line), this.table(true)], s.online ? [this.btn('Back to the room', () => g.leave(), 'main', { 'data-first': true }), this.btn('Leave the room', () => g.lobby.quit())] : [this.btn('Play again', () => g.play(g.last), 'main', { 'data-first': true }), this.btn('Change the match', () => { g.leave(); this.setup(); }), this.btn('Main menu', () => g.leave())], 'big.' + (draw ? 'even' : won ? 'won' : 'lost'), null)));
     }
 
     /* ---------- readouts during play ---------- */
@@ -192,7 +190,7 @@
         h('div.nw', k('radar', h('canvas.radar', { width: 200, height: 200 })), k('place', h('span.place'))), k('feed', h('ol.feed', { 'aria-hidden': 'true' })),
         h('div.sw', k('log', h('ol.log')), h('div.vit', k('purse', h('div.purse', ico('coin'), k('money', h('b')), k('shopK', h('span')))), h('div.life', k('hpw', h('span.hp', ico('plus'), k('hp', h('b', '100')), h('i', k('hpb', h('b'))))), k('arw', h('span.ar', k('ari', h('span')), k('ar', h('b', '0')), h('i', k('arb', h('b'))))), k('kit', h('span.kit', { hidden: true }, ico('cutter')))))),
         k('se', h('div.se', k('inv', h('div.inv')), h('div.ammo', k('gun', h('span.gn')), k('am', h('b')), k('rs', h('span.rs'))))),
-        k('ban', h('div.banner', { role: 'status' })), k('tip', h('p.tip')), k('prog', h('div.prog', { hidden: true }, k('progt', h('span')), h('i', k('progb', h('b'))))), k('spec', h('div.spec', { hidden: true })), k('rep', h('div.report', { hidden: true })), k('fps', h('span.fps', { hidden: true })), k('range', h('div.rangebox', { hidden: true })));
+        k('ban', h('div.banner', { role: 'status' })), k('tip', h('p.tip')), k('prog', h('div.prog', { hidden: true }, k('progt', h('span')), h('i', k('progb', h('b'))))), k('spec', h('div.spec', { hidden: true })), k('rep', h('div.report', { hidden: true })), k('fps', h('span.fps', { hidden: true })), k('line', h('p.lineout', { hidden: true, role: 'status' }, 'Connection trouble')), k('range', h('div.rangebox', { hidden: true })));
       this.rad = H.radar.getContext('2d');
     }
     put(k, v, f) { if (this.val[k] === v) return false; this.val[k] = v; if (f) f(v); else this.E[k].textContent = v; return true; }
@@ -200,6 +198,7 @@
 
     frame(p, view, dt) { // p = the person being looked through
       const g = this.g, s = g.sim, E = this.E, o = s.o, round = o.mode === 'sabotage' || o.mode === 'extraction', solo = o.mode === 'ffa' || o.mode === 'ladder', my = g.own, me = g.me, alive = p && p.alive, H = this;
+      this.put('line', !!s.online && !!g.begun && g.net.silent, v => { E.line.hidden = !v; });
       /* top strip */
       const sq = my.squad, mine = s.sideOf[sq], t = s.phaseEnd - s.t, planted = s.phase === 'planted';
       this.put('mode', o.mode + mine, () => { E.top.className = 'top ' + (o.mode === 'range' ? 'off' : solo ? 'solo' : SIDE[mine].cls + '-l'); E.sl.className = 'sl ' + SIDE[mine].cls; E.sr.className = 'sr ' + SIDE[1 - mine].cls; E.radar.hidden = false; E.purse.hidden = !round && !o.free; });
@@ -211,7 +210,7 @@
         const hp = Math.max(0, Math.ceil(p.hp)); if (this.put('hp', hp)) { E.hpb.style.width = hp + '%'; E.hpw.classList.toggle('low', hp < 26); } const ar = Math.ceil(p.armor); if (this.put('ar', ar)) { E.arb.style.width = ar + '%'; E.arw.classList.toggle('none', !ar); } this.put('helm', p.helm && ar > 0, v => E.ari.replaceChildren(ico(v ? 'shieldh' : 'shield'))); this.put('kitv', p.kit, v => { E.kit.hidden = !v; });
         this.put('money', o.free ? 'Free' : num(p.money)); const can = me === p && s.canBuy(p); this.put('can', can, v => { E.shopK.replaceChildren(...(v && !g.touch ? [h('kbd', keyName(this.set.keys.buy)), ' Shop'] : [])); });
         /* ammunition and what is carried */
-        const it = p.item; if (it) { const w = it.w, lv = o.mode === 'ladder'; this.put('gun', w.name + (lv ? ` ${p.level + 1}/${LADDER.length}` : '')); this.put('am', w.mag ? it.ammo : ''); this.put('rs', w.mag && w.res ? (o.free ? '∞' : it.res) : ''); this.put('lowam', !!w.mag && it.ammo <= w.mag * 0.25, v => E.se.classList.toggle('low', v)); }
+        const it = p.item; if (it) { const w = it.w, lv = o.mode === 'ladder'; this.put('gun', w.name + (lv ? ` ${p.level + 1}/${LADDER.length}` : '')); this.put('am', w.mag ? it.ammo : ''); this.put('rs', w.mag && w.res && (me === p || !s.online) ? (o.free ? '∞' : it.res) : ''); this.put('lowam', !!w.mag && it.ammo <= w.mag * 0.25, v => E.se.classList.toggle('low', v)); }
         const inv = [1, 2, 2.5, 3].filter(q => p.inv[q]).map(q => [q, p.inv[q].w.id, 1]), nd = {}; for (const n of p.inv[4]) nd[n.w.id] = (nd[n.w.id] || 0) + 1; for (const n in nd) inv.push([4, n, nd[n]]); if (p.inv[5]) inv.push([5, 'charge', 1]); this.put('inv', inv.map(q => q.join(':')).join() + '|' + (it ? it.w.id : ''), () => E.inv.replaceChildren(...inv.map(([sl, id, n]) => h('span.s' + (it && it.w.id === id ? '.on' : '') + (sl === 4 || sl === 5 ? '.sm' : ''), h('i', String(Math.floor(sl))), this.sil(id), n > 1 ? h('em', 'x' + n) : null))));
       }
       this.put('place', p ? s.zone(p.x, p.y, p.z) : '');
@@ -225,7 +224,7 @@
     pips(k, L, mine) { const key = L.map(p => p.id + (p.alive ? '1' : '0') + (mine ? Math.ceil(p.hp / 10) : '') + (p.human ? 'h' : '')).join(); this.put('p' + k, key, () => this.E[k].replaceChildren(...L.map(p => h('span.' + SIDE[p.team].cls + (p.alive ? '' : '.out') + (p.human ? '.me' : ''), ico(SIDE[p.team].cls), mine ? h('i', h('b', { style: { width: clamp(p.hp, 0, 100) + '%' } })) : null)))); }
     tipFor(p) {
       const g = this.g, s = g.sim, K = a => '|' + (g.touch ? { buy: 'Shop', use: 'Use' }[a] : keyName(this.set.keys[a])) + '|'; if (!p || p.act || this.is('shop')) return ''; const C = s.charge;
-      if (s.phase === 'freeze') return s.canBuy(p) && !g.bought ? (g.touch ? 'Tap ' : 'Press ') + K('buy') + ' for the shop' : g.touch || s.phaseEnd - s.t < 2 ? '' : 'Press |Enter| to start now'; if (s.phase === 'live' && p.inv[5]) { if (s.siteAt(p)) return 'Hold ' + K('use') + ' to set the charge'; if (s.t - s.liveT < 9) return 'You have the charge. Take it to A or B'; }
+      if (s.phase === 'freeze') return s.canBuy(p) && !g.bought ? (g.touch ? 'Tap ' : 'Press ') + K('buy') + ' for the shop' : g.touch || s.online || s.phaseEnd - s.t < 2 ? '' : 'Press |Enter| to start now'; if (s.phase === 'live' && p.inv[5]) { if (s.siteAt(p)) return 'Hold ' + K('use') + ' to set the charge'; if (s.t - s.liveT < 9) return 'You have the charge. Take it to A or B'; }
       if (p.team === WEIR && C.state === 'planted' && Math.hypot(p.x - C.x, p.z - C.z) < 1.7 && Math.abs(p.y - C.y) < 1.4) return 'Hold ' + K('use') + ` to cut the line, ${p.kit ? 5 : 10} seconds`;
       if (p.team === WEIR && s.phase === 'live') for (const k of s.keepers) if ((k.state === 'held' || k.state === 'wait') && Math.hypot(k.x - p.x, k.z - p.z) < 1.7) return 'Hold ' + K('use') + ' to free the keeper';
       if ((this.tn = (this.tn || 0) + 1) % 6 === 0 || !this.td) { this.td = true; const d = s.lookDrop(p); this.tl = d ? d.item.w.name : ''; } if (this.tl) return K('use') + ' to pick up the ' + this.tl; if (p.item && p.item.w.mag && !p.item.ammo && !p.item.res && !s.o.free) return 'Out of ammo'; return '';
@@ -249,9 +248,9 @@
       const g = this.g, own = q => q && (q === g.me || q.own), n = q => h('b.' + SIDE[q.team].cls, q.name), li = h('li' + (own(e.p) || own(e.by) ? '.me' : '')); if (e.by && e.by !== e.p) li.append(n(e.by), ...(e.help ? [h('span.with', 'with'), n(e.help)] : [])); if (e.blind) li.append(ico('blind')); li.append(e.boom ? ico('boom') : e.w ? this.sil(e.w.id) : ico('fall')); if (e.smoke) li.append(ico('smoke')); if (e.wall) li.append(ico('wall')); if (e.hs) li.append(ico('head')); li.append(n(e.p)); li.until = g.now + (own(e.p) || own(e.by) ? 9 : 6); this.E.feed.append(li); while (this.E.feed.children.length > 6) this.E.feed.firstChild.remove();
     }
     say(name, text, side) { const last = this.said || (this.said = new Map()); if (!name && this.g.now - (last.get(text) || -99) < 7) return; last.set(text, this.g.now); const li = h('li', name ? h('b.' + SIDE[side].cls, name) : null, h('span', text)); li.until = this.g.now + 6; this.E.log.append(li); while (this.E.log.children.length > 5) this.E.log.firstChild.remove(); }
-    spec(q, mode, can) { const k = q ? q.id + mode + can + Math.ceil(q.hp) + this.g.sim.phase : ''; this.put('spec', k, () => { this.E.spec.hidden = !q; if (q) this.E.spec.replaceChildren(h('span.who.' + SIDE[q.team].cls, ico(SIDE[q.team].cls), h('b', q.name), h('em', Math.ceil(q.hp) + ' health')), h('span', h('kbd', keyName(this.set.keys.fire)), ' next'), h('span', h('kbd', keyName(this.set.keys.jump)), mode ? ' their eyes' : ' behind them'), can ? h('span', h('kbd', keyName(this.set.keys.use)), ' take over') : '', this.g.sim.o.freeze && this.g.own.team !== undefined && /live|planted/.test(this.g.sim.phase) ? h('span', h('kbd', keyName(this.set.keys.inspect)), ' speed up') : ''); }); }
+    spec(q, mode, can) { const k = q ? q.id + mode + can + Math.ceil(q.hp) + this.g.sim.phase : ''; this.put('spec', k, () => { this.E.spec.hidden = !q; if (q) this.E.spec.replaceChildren(h('span.who.' + SIDE[q.team].cls, ico(SIDE[q.team].cls), h('b', q.name), h('em', Math.ceil(q.hp) + ' health')), h('span', h('kbd', keyName(this.set.keys.fire)), ' next'), h('span', h('kbd', keyName(this.set.keys.jump)), mode ? ' their eyes' : ' behind them'), can ? h('span', h('kbd', keyName(this.set.keys.use)), ' take over') : '', this.g.sim.o.freeze && !this.g.sim.online && this.g.own.team !== undefined && /live|planted/.test(this.g.sim.phase) ? h('span', h('kbd', keyName(this.set.keys.inspect)), ' speed up') : ''); }); }
     report(e, dealt) { const r = this.E.rep; if (!e) { r.hidden = true; return; } r.hidden = false; const by = e.by, d = by && by !== e.p ? e.p.dmgBy.get(by.id) : null; r.replaceChildren(h('strong', by && by !== e.p ? [h('span', 'Taken down by '), h('b.' + SIDE[by.team].cls, by.name)] : e.boom ? 'Caught in the blast' : 'You went down'), e.w && by !== e.p ? h('span.how', this.sil(e.w.id), e.w.name + (e.hs ? ', head shot' : '') + (e.wall ? ', through a wall' : '')) : '', d ? h('span', `They did ${Math.round(d.d)} in ${d.n} ${d.n === 1 ? 'hit' : 'hits'}`) : '', dealt ? h('span', `You did ${Math.round(dealt.d)} in ${dealt.n} ${dealt.n === 1 ? 'hit' : 'hits'}`) : by && by !== e.p ? h('span', 'You did not hit them') : ''); }
     cursor(on, x, y) { this.cur.hidden = !on; if (on) this.cur.style.transform = `translate(${x}px,${y}px)`; }
   }
-  Object.assign(FL, { UI, h, ico, MODES, LEN, KEYS, keyName, COLORS, GLAZES, SIDE, buildMap, mmss });
+  Object.assign(FL, { UI, h, ico, KEYS, keyName, COLORS, GLAZES, SIDE, mmss });
 })();

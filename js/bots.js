@@ -46,6 +46,17 @@
     holdJob(b, site, used = new Set()) { const r = this.sim.rng, H = this.b.holds(site), free = H.filter(h => !used.has(h)); const h = r.pick((free.length ? free : H).slice(0, 9)); used.add(h); return { k: 'hold', site, spot: h, until: this.sim.t + r.range(18, 45) }; }
     midSpot(b) { const s = this.sim, m = s.rng.pick(s.def.mid), n = s.nav.nearest(m[0], m[2] || 0, m[1]); return this.b.spotFacing(n, this.side); }
     say(b, text) { this.sim.emit('radio', { p: b.p, text }); }
+    /* Back to a plan, after an order ends or someone joins or leaves the squad. */
+    regroup() { this.exec = false; this.replan(this.bots); }
+    replan(b) { if (this.attack) this.planAttack(b, this.site); else this.planDefence(b); }
+    /* A person in the squad gives an order: 'follow', 'stay', 'plan', or the number of a site. */
+    command(me, what) {
+      const s = this.sim, b = this.bots, say = t => s.emit('radio', { p: me, text: t }), reply = t => { if (b[0]) s.after(0.5, () => { if (b[0].p.alive) this.say(b[0], t); }); }, site = s.def.sites[what], again = what === 'follow' && this.order && this.order.k === 'follow' && this.order.p === me;
+      if (what === 'plan' || again) { this.order = null; this.replan(b); say('Carry on with the plan.'); if (!again) reply('Understood.'); }
+      else if (what === 'follow') { this.order = { k: 'follow', p: me }; say('Follow me.'); reply('With you.'); }
+      else if (what === 'stay') { this.order = { k: 'stay', p: me }; const N = s.nav, near = N.flood(N.nearest(me.x, me.y, me.z), 7).map(e => e[0]); for (const x of b) x.job = { k: 'hold', spot: this.b.spotFacing(s.rng.pick(near), me.team), mid: true, until: s.t + 999 }; say('Hold here.'); reply('Holding.'); }
+      else if (site) { this.order = null; if (!b.length) return; if (this.attack) { this.exec = false; this.planAttack(b, site); } else { const u = new Set(); for (const x of b) x.job = this.holdJob(x, site, u); } say((this.attack ? 'Take ' : 'Cover ') + this.nm(site) + '.'); reply('Going to ' + this.nm(site) + '.'); }
+    }
     /* A sighting or a good sound cue, shared with the squad. */
     report(q, x, y, z, sure, by) {
       const s = this.sim, o = this.info.get(q.id), fresh = !o || s.t - o.t > 9; this.info.set(q.id, { q, x, y, z, t: s.t, sure });
@@ -299,6 +310,11 @@
       for (const p of sim.players) if (!p.human && !(sim.o.mode === 'range')) p.bot = new Bot(this, p, Array.isArray(sim.o.skills) ? sim.o.skills[p.squad] : k);
     }
     reset() { }
+    /* A bot takes over a seat in the middle of a match, and joins in with what the squad is doing. */
+    adopt(p) {
+      const s = this.sim, o = s.o, q = this.squads[p.team], b = p.bot = new Bot(this, p, Array.isArray(o.skills) ? o.skills[p.squad] : clamp(o.skill, 0, 3)); b.shopAt = s.t + 1; if (q.order && q.order.p === p) q.order = null;
+      if (!s.round || !p.alive || q.order) return; if (s.phase === 'planted') b.job = q.attack ? q.guardJob(b, new Set()) : { k: 'hunt' }; else if (q.attack && q.exec) b.job = q.enterJob(b); else q.regroup();
+    }
     newRound() { for (const q of this.squads) q.newRound(); }
     go() { for (const p of this.sim.players) if (p.bot) p.bot.pathT = 0; }
     onPlant() { this.squads[KILN].next = 0; this.squads[WEIR].next = 0; }
