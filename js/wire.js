@@ -8,6 +8,7 @@
   const PHASES = ['wait', 'freeze', 'live', 'planted', 'over', 'end'], KEEPER = ['held', 'follow', 'wait', 'safe', 'dead'], ACTS = ['', 'plant', 'cut', 'free'];
   const KEYS = ['jump', 'duck', 'walk', 'fire', 'alt', 'reload', 'use'], ASKS = ['buy', 'drop', 'cycle', 'take', 'order'], ORDERS = ['follow', 'plan', 'stay', 0, 1];
   const INPUT = 1, UPDATE = 2, NONE = 255;
+  const REACH = 32; // how far back a shot is judged at most, in steps: half a second
 
   /* ---------- writing and reading bytes ---------- */
   class Pen {
@@ -163,5 +164,5 @@
     if (e.hits) { const [x, y, z] = e.o; e.hits = e.hits.map(([ex, ey, ez, L]) => ({ x, y, z, ex, ey, ez, marks: L.map(unface) })); } if (e.star && o.rk !== undefined) e.star.rk = o.rk; return e;
   };
 
-  FL.Wire = { Pen, Reader, INPUT, UPDATE, GOODS, packInputs, readInputs, settle, putWorld, getWorld, putOwn, getOwn, packParts, openPart, packEvent, openEvent };
+  FL.Wire = { Pen, Reader, INPUT, UPDATE, REACH, GOODS, packInputs, readInputs, settle, putWorld, getWorld, putOwn, getOwn, packParts, openPart, packEvent, openEvent };
 })();

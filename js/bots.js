@@ -3,11 +3,12 @@
 'use strict';
 (() => {
   const { clamp, lerp, wrap, yawTo, Rng, DEG, W, KILN, WEIR, SIGHT, recoil } = FL;
+  /* miss: how far their bursts land beside the target without them noticing, measured in what they aim at. */
   const SKILL = [
-    { name: 'Easy', react: 0.62, err: 4.4, turn: 5, ctl: 0.3, head: 0.05, fov: 48, hear: 0.6, nade: 0.3, rest: 1.5 },
-    { name: 'Normal', react: 0.4, err: 2.7, turn: 7.5, ctl: 0.5, head: 0.14, fov: 54, hear: 0.8, nade: 0.55, rest: 1.15 },
-    { name: 'Hard', react: 0.27, err: 1.6, turn: 11, ctl: 0.72, head: 0.32, fov: 58, hear: 1, nade: 0.8, rest: 0.95 },
-    { name: 'Expert', react: 0.18, err: 0.9, turn: 16, ctl: 0.9, head: 0.55, fov: 62, hear: 1.15, nade: 1, rest: 0.8 }];
+    { name: 'Easy', react: 0.62, err: 4.4, miss: 1.5, turn: 5, ctl: 0.3, head: 0.05, fov: 48, hear: 0.6, nade: 0.3, rest: 1.5 },
+    { name: 'Normal', react: 0.4, err: 2.7, miss: 1.2, turn: 7.5, ctl: 0.5, head: 0.14, fov: 54, hear: 0.8, nade: 0.55, rest: 1.15 },
+    { name: 'Hard', react: 0.27, err: 1.6, miss: 1, turn: 11, ctl: 0.72, head: 0.32, fov: 58, hear: 1, nade: 0.8, rest: 0.95 },
+    { name: 'Expert', react: 0.18, err: 0.9, miss: 0.8, turn: 16, ctl: 0.9, head: 0.55, fov: 62, hear: 1.15, nade: 1, rest: 0.8 }];
   const COVER = [[1, 0], [0.7, 0.7], [0, 1], [-0.7, 0.7], [-1, 0], [-0.7, -0.7], [0, -1], [0.7, -0.7]];
 
   class Squad {
@@ -135,11 +136,11 @@
 
     /* ---------- senses ---------- */
     look(dt) {
-      const s = this.sim, p = this.p, t = s.t, ey = s.eyeY(p), blind = t < p.flashT - 0.5, zoom = p.scope ? 0.55 : 1, own = Math.hypot(p.vx, p.vz), set = own < 1 ? 1.4 : own > 4 ? 0.72 : 1;
+      const s = this.sim, p = this.p, t = s.t, blind = t < p.flashT - 0.5, zoom = p.scope ? 0.55 : 1, own = Math.hypot(p.vx, p.vz), set = own < 1 ? 1.4 : own > 4 ? 0.72 : 1;
       for (const q of s.players) {
         if (q === p || !s.foe(p, q)) continue; let m = this.mem.get(q.id); if (!q.alive) { if (m) this.mem.delete(q.id); continue; }
         const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz), a = Math.abs(wrap(yawTo(dx, dz) - p.yaw)); let vis = false;
-        if (!blind && d < 85 && (a < this.k.fov * DEG * zoom || (d < 4.5 && a < 1.9))) { const h = q.y + lerp(1.62, 1.15, q.duck); vis = s.clearView(p.x, ey, p.z, q.x, h, q.z) || s.clearView(p.x, ey, p.z, q.x, q.y + 0.95, q.z); }
+        if (!blind && d < 85 && (a < this.k.fov * DEG * zoom || (d < 4.5 && a < 1.9))) vis = s.sees(p, q) && s.shows(q, p);
         if (!m) { if (!vis) continue; m = { vis: 0, t: -99, h: -99 }; this.mem.set(q.id, m); }
         if (vis) { const mv = Math.hypot(q.vx, q.vz) > 2 ? 1.25 : 0.95, far = clamp(1.45 - d / 55, 0.5, 1.4), ctr = 1.25 - a / 1.6, hot = t - m.t < 2.5 || t - m.h < 2.5 ? 1.8 : 1; m.vis += dt * mv * far * ctr * hot * set; if (m.vis >= this.k.react) { if (!m.seen) { m.seen = true; m.since = t; } m.t = t; m.x = q.x; m.y = q.y; m.z = q.z; m.d = d; q.spot = t; this.squad.lastSeen = t; if (t - (m.told || -9) > 0.7 && s.o.mode !== 'ffa' && s.o.mode !== 'ladder') { m.told = t; this.squad.report(q, q.x, q.y, q.z, true, this); } } }
         else { m.vis = Math.max(0, m.vis - dt * 1.6); m.seen = false; }
@@ -172,15 +173,15 @@
     /* ---------- combat ---------- */
     fight(q, dt) {
       const s = this.sim, p = this.p, t = s.t, c = p.cmd, k = this.k, m = this.mem.get(q.id); let w = p.item.w;
-      if (this.tg !== q) { this.tg = q; this.tgT = t; const e = k.err * DEG * (1 + (t < this.blindT ? 3 : 0)); this.ey = this.r.gauss() * e; this.ep = this.r.gauss() * e * 0.6; this.head = this.r.chance(w.cls === 'sniper' ? 0.15 : k.head); this.burst = 0; }
+      if (this.tg !== q) { this.tg = q; this.tgT = t; const e = k.err * DEG * (1 + (t < this.blindT ? 3 : 0)); this.ey = this.r.gauss() * e; this.ep = this.r.gauss() * e * 0.6; this.head = this.r.chance(w.cls === 'sniper' ? 0.15 : k.head); this.burst = 0; this.stray(); }
       if (p.act) { if (p.act.kind === 'plant' && t > p.act.end - 0.7) { c.use = 1; return; } if (p.act.kind === 'cut' && s.charge.end - t < p.act.end - t + 1.2) { c.use = 1; return; } }
       if (w.cls !== 'pistol' && w.cls !== 'smg' && w.cls !== 'rifle' && w.cls !== 'sniper' && w.cls !== 'mg' && w.cls !== 'shotgun') { const b = s.best(p); if (b !== 3) { c.slot = b; } }
       const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz), ey = s.eyeY(p); if (p.inv[1] && p.slot === 1 && p.item.ammo === 0 && d < 16 && p.inv[2] && p.inv[2].ammo > 0) c.slot = 2; else if (p.slot === 2 && p.item.ammo === 0 && p.inv[1] && p.inv[1].ammo > 0) c.slot = 1;
       /* where to point: head or chest, led a little, minus the recoil this bot can control */
       const hy = this.head ? q.y + lerp(1.66, 1.19, q.duck) : q.y + lerp(1.22, 0.85, q.duck), lead = 0.03 + k.react * 0.12, tx = q.x + q.vx * lead - (this.head ? Math.sin(q.yaw) * 0.05 : 0), tz = q.z + q.vz * lead, R = recoil(w, p.shots);
       const ease = Math.exp(-dt * (1.4 + k.turn * 0.13)), jit = k.err * DEG * (0.16 + Math.min(1, Math.hypot(q.vx, q.vz) / 6) * 0.22) * (0.7 + 8 / (d + 6)); this.ey = this.ey * ease + this.r.gauss() * jit * Math.sqrt(dt) * 1.7; this.ep = this.ep * ease + this.r.gauss() * jit * Math.sqrt(dt) * 1.1;
-      const yaw = yawTo(tx - p.x, tz - p.z), pit = Math.atan2(hy - ey, d); this.aim(yaw + this.ey - R[1] * k.ctl, pit + this.ep - R[0] * Math.min(1, k.ctl + 0.38), dt, k.turn * (t - this.tgT < 0.25 ? 1.25 : 0.95));
-      const off = Math.hypot(wrap(p.yaw + R[1] - yaw) * Math.cos(pit), p.pitch + R[0] - pit), fat = Math.atan2(this.head ? 0.2 : 0.3, d) + 0.006 + (w.cls === 'shotgun' ? 0.03 : 0);
+      const wide = Math.atan2(this.head ? 0.2 : 0.3, d), yaw = yawTo(tx - p.x, tz - p.z) + this.oy * wide, pit = Math.atan2(hy - ey, d) + this.op * wide; this.aim(yaw + this.ey - R[1] * k.ctl, pit + this.ep - R[0] * Math.min(1, k.ctl + 0.38), dt, k.turn * (t - this.tgT < 0.25 ? 1.25 : 0.95));
+      const off = Math.hypot(wrap(p.yaw + R[1] - yaw) * Math.cos(pit), p.pitch + R[0] - pit), fat = wide + 0.006 + (w.cls === 'shotgun' ? 0.03 : 0);
       /* movement: strafe between bursts, stand still to shoot accurately */
       const sharp = w.cls === 'rifle' || w.cls === 'sniper' || w.cls === 'mg', px = -dz / (d || 1), pz = dx / (d || 1); if (t > this.sideT) { this.sideT = t + this.r.range(0.35, 0.95); if (this.r.chance(0.6)) this.side = -this.side; if (!s.nav.walkable(p.x, p.y, p.z, p.x + px * this.side * 1.4, p.z + pz * this.side * 1.4)) { this.side = -this.side; if (!s.nav.walkable(p.x, p.y, p.z, p.x + px * this.side * 1.2, p.z + pz * this.side * 1.2)) this.side = 0; } }
       const shooting = this.burst > 0 && t > this.pause; let mv = 1; if (sharp && d > 6 && (shooting || off < fat * 2.5)) mv = 0; else if (w.cls === 'pistol' && d > 14 && shooting) mv = 0.25;
@@ -196,10 +197,12 @@
       if (off < fat || (this.burst > 0 && off < fat * 2.2)) {
         if (t < this.pause || t < (this.scopeT || 0)) return; if (sharp && d > 9 && Math.hypot(p.vx, p.vz) > 1.9 && d > 9) return; if (this.friendly(q, d)) { this.side = this.side || 1; this.mx = px * this.side; this.mz = pz * this.side; return; }
         if (this.burst <= 0) this.burst = w.cls === 'sniper' ? 1 : w.auto ? (d > 28 ? 2 + this.r.int(2) : d > 14 ? 4 + this.r.int(4) : 9 + this.r.int(12)) : d > 20 ? 1 : 3 + this.r.int(3);
-        if (w.auto) c.fire = 1; else c.fire = p.was.fire ? 0 : 1; if (t >= p.next && c.fire) { this.burst--; if (this.burst <= 0) this.pause = t + (w.cls === 'sniper' ? 0.2 : (d > 28 ? 0.46 : d > 14 ? 0.34 : 0.16) * k.rest * this.r.range(0.7, 1.3)); if (!w.auto && w.cls !== 'sniper') this.pause = Math.max(this.pause, t + (d > 20 ? 0.34 : 0.13) * k.rest); }
+        if (w.auto) c.fire = 1; else c.fire = p.was.fire ? 0 : 1; if (t >= p.next && c.fire) { this.burst--; if (this.burst <= 0) { this.stray(); this.pause = t + (w.cls === 'sniper' ? 0.2 : (d > 28 ? 0.46 : d > 14 ? 0.34 : 0.16) * k.rest * this.r.range(0.7, 1.3)); } if (!w.auto && w.cls !== 'sniper') this.pause = Math.max(this.pause, t + (d > 20 ? 0.34 : 0.13) * k.rest); }
       } else if (this.burst > 0 && w.auto && off > fat * 4) this.burst = 0;
       if (m) m.h = t;
     }
+    /* How far beside the target the next burst goes. */
+    stray() { this.oy = this.r.gauss() * this.k.miss; this.op = this.r.gauss() * this.k.miss * 0.7; }
     friendly(q, d) { const s = this.sim, p = this.p, dx = (q.x - p.x) / d, dz = (q.z - p.z) / d; for (const a of s.players) { if (a === p || !a.alive || s.foe(p, a)) continue; const x = a.x - p.x, z = a.z - p.z, f = x * dx + z * dz; if (f > 0.3 && f < d && Math.abs(x * dz - z * dx) < 0.42 && Math.abs(a.y - p.y) < 1.2) return true; } return false; }
     hide(q) {
       const s = this.sim, p = this.p, t = s.t; if (!this.cover || t > this.cover.t) { const L = s.nav.flood(s.nav.nearest(p.x, p.y, p.z), 6.5), ey = q.y + 1.5; let b = null, bs = 1e9; for (let i = 0; i < 26 && L.length; i++) { const [n, d] = L[this.r.int(L.length)]; if (d < 0.8) continue; const sc = d + this.r.range(0, 1.5); if (sc < bs && !s.world.clear(q.x, ey, q.z, s.nav.X[n], s.nav.Y[n] + 1.3, s.nav.Z[n], SIGHT)) { bs = sc; b = n; } } this.cover = { n: b, t: t + 1.4 }; }

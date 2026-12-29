@@ -106,7 +106,7 @@ Keys, sensitivity, crosshair, picture quality and sound can be changed in Settin
 | `server.js`, `server/` | The server: files, sign-in, characters, rooms and the matches, which run on the game's own rules |
 | `tests/` | Tests for the server: `npm test` |
 
-In an online match the server decides everything: browsers only send which keys are pressed. Your own movement and shots are shown at once and corrected if the server disagrees, and a shot is judged by what the shooter saw.
+In an online match the server decides everything: browsers only send which keys are pressed. Your own movement and shots are shown at once and corrected if the server disagrees, and a shot is judged by what the shooter saw, up to half a second ago. Bots take notice of you only when your screen shows them too. So a slow line costs you little, as long as it loses few messages: each lost one holds up those behind it.
 
 ## Deploy
 

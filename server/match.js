@@ -9,15 +9,13 @@
    wait for the server, works out the very same movement and the very same shots. */
 'use strict';
 const FL = require('./engine.js');
-const { Sim, Brains, Wire, DT, clamp } = FL;
+const { Sim, Brains, Wire, DT, clamp } = FL, { REACH } = Wire;
 
-const REACH = 32;          // the furthest back a shot is judged, in steps: half a second
-const PAST = 64;           // steps of positions kept for that
+const PAST = 64;           // steps of positions kept to judge shots by: more than REACH and SAVED together
 const LINE = 4;            // inputs allowed to wait in line without steps to spend them on; more would feel slow
-const SAVED = 24;          // steps a body can be behind the match, to catch up on after a hiccup of the connection
+const SAVED = 24;          // steps a body can be behind the match, frozen until the inputs come, before it stops and falls by itself
 const RUSH = 3;            // inputs acted on in one step while catching up
 const ASKS = 12;           // requests taken with one input: more than anyone can click
-const COAST = 16;          // steps a body stands frozen without inputs before it stops and falls by itself
 const AWAY = 64 * 20;      // steps without inputs before a bot takes the controls, if there are bots
 const CLOGGED = 96 * 1024; // bytes still unsent to a slow connection: skip updates until it catches up
 
@@ -173,7 +171,7 @@ class Match extends Sim {
     while (Q.length > h.owed + LINE) h.ack = Q.shift().seq;
     h.hush++;
     for (let n = Math.min(RUSH, h.owed, Q.length); n > 0; n--) { h.ack = Q[0].seq; h.hush = 0; use(Q.shift()); }
-    if (h.hush > COAST) use({ ...STILL, yaw: h.body.yaw, pitch: h.body.pitch, view: this.n, life: h.life & 255 });
+    if (h.hush > SAVED) use({ ...STILL, yaw: h.body.yaw, pitch: h.body.pitch, view: this.n, life: h.life & 255 });
     if (h.hush > AWAY) return this.rest(h);
     /* Steps that stay owed, or inputs that stay in line, are not coming back: let them go, once a second. */
     h.least = Math.min(h.least, h.owed);
@@ -246,15 +244,23 @@ class Match extends Sim {
     for (let i = Math.min(k, Math.max(p.noted + 1, k - PAST + 1)); i <= k; i++) p.past.set(row, (i & (PAST - 1)) * 6);
     p.noted = k;
   }
+  /* Where this person saw q when they made the input acted on last. How far back that can be is counted from their own
+     time, so that inputs held up on the way do not count against them. */
+  saw(h, q) {
+    const own = this.n - Math.max(h.owed, Math.round(this.behind / DT)), view = clamp(h.view, own - REACH, this.n);
+    const i = (Math.min(view, q.noted) & (PAST - 1)) * 6;
+    const [x, y, z, duck, yaw, there] = q.past.subarray(i, i + 6);
+    return { x, y: there ? y : -500, z, duck, yaw }; // -500: they had not come back yet
+  }
+  /* A bot takes notice of someone only when their screen shows it too. By then it has been in view for a moment here. */
+  shows(p, q) { return !p.net || this.sees(p, this.saw(p.net, q)); }
   /* Put everyone where this person saw them, run f, and put them back. */
   back(h, f) {
-    const view = clamp(h.view, this.n - REACH, this.n), now = [];
+    const now = [];
     for (const q of this.players) {
       if (q === h.body) continue;
       now.push([q, q.x, q.y, q.z, q.duck, q.yaw]);
-      const i = (Math.min(view, q.noted) & (PAST - 1)) * 6, L = q.past;
-      Object.assign(q, { x: L[i], y: L[i + 1], z: L[i + 2], duck: L[i + 3], yaw: L[i + 4] });
-      if (!L[i + 5]) q.y = -500; // they had not come back yet
+      Object.assign(q, this.saw(h, q));
     }
     this.late = [];
     let out;

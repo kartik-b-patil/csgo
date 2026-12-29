@@ -156,39 +156,56 @@ test('without bots, only people at their controls come back after going down', (
   assert.deepEqual(alive(), [0, 1, 5], 'a newcomer is in at once');
 });
 
-/* Two people on a slow, uneven line, in a match where nobody else moves. Runs as fast as the computer can. */
-test('what someone hits on their own screen counts, also on a slow line', () => {
-  const match = new Match({ map: 'bottleyard', mode: 'ffa', length: 600, skill: 0, ff: false, rounds: 8 }, 7);
-  const rng = new FL.Rng(3), wait = () => (70 + rng.next() * 30) / 1000 / DT; // 70 to 100 ms each way, in steps
+/* People in these seats whose messages take way() steps to arrive, in the order they were sent. Runs as fast as the computer can. */
+function slowly(match, seats, way) {
   let now = 0;
-  const people = [0, 5].map(seat => {
-    const h = match.sit(seat, { id: `p${seat}`, name: `P${seat}`, photo: '' });
-    const line = () => { const L = []; let last = 0; return { L, put(x) { last = Math.max(last, now + wait()); L.push([last, x]); } }; };
-    const up = line(), down = line();
+  const line = () => { const L = []; let last = 0; return { L, put(x) { last = Math.max(last, now + way()); L.push([last, x]); } }; };
+  const people = seats.map(seat => {
+    const h = match.sit(seat, { id: `p${seat}`, name: `P${seat}`, photo: '' }), up = line(), down = line();
     const mirror = mirrorFor(match.o, seat, bytes => up.put(bytes));
     match.connect(h, bytes => down.put(bytes), () => 0);
     return { h, up: up.L, down: down.L, mirror };
   });
+  const step = () => {
+    for (const p of people) while (p.up.length && p.up[0][0] <= now) match.receive(p.h, p.up.shift()[1]);
+    match.step();
+    for (const p of people) {
+      while (p.down.length && p.down[0][0] <= now) p.mirror.take(p.down.shift()[1]);
+      p.mirror.step();
+      p.mirror.flush();
+    }
+    return ++now;
+  };
+  return { people, step };
+}
+/* Puts these two in the open, 12 m apart, and everybody else in a corner, out of the way. */
+function facing(match, ...two) {
+  const { nav, world } = match;
+  const pair = () => {
+    for (let i = 0; i < nav.X.length; i += 7) {
+      for (let j = 0; j < nav.X.length; j += 11) {
+        const d = Math.hypot(nav.X[i] - nav.X[j], nav.Z[i] - nav.Z[j]);
+        const open = [-2, 0, 2].every(s => world.clear(nav.X[i], nav.Y[i] + 1.5, nav.Z[i], nav.X[j], nav.Y[j] + 1, nav.Z[j] + s, SIGHT));
+        if (Math.abs(d - 12) < 1 && Math.abs(nav.X[i] - nav.X[j]) > 10 && Math.abs(nav.Y[i] - nav.Y[j]) < 0.1 && open) return [i, j];
+      }
+    }
+  };
+  const at = pair(), put = n => match.place(two[n], nav.X[at[n]], nav.Z[at[n]], 0, nav.Y[at[n]]);
+  match.players.forEach((p, i) => { if (!two.includes(p)) match.place(p, 2 + i, 2, 0); });
+  return put;
+}
+/* One person shoots at another who runs to and fro. How many hits were on the shooter's screen, and how many counted? */
+function shootOut(way) {
+  const match = new Match({ map: 'bottleyard', mode: 'ffa', length: 600, skill: 0, ff: false, rounds: 8 }, 7);
+  const { people, step } = slowly(match, [0, 5], way);
   match.brains.think = () => {};
   match.start();
-
-  /* Put them in the open, 12 m apart, with a full rifle each, and keep them alive. */
-  const { nav, world } = match;
-  const pairs = [];
-  for (let i = 0; i < nav.X.length && pairs.length < 1; i += 7) {
-    for (let j = 0; j < nav.X.length; j += 11) {
-      const d = Math.hypot(nav.X[i] - nav.X[j], nav.Z[i] - nav.Z[j]);
-      const open = [-2, 0, 2].every(s => world.clear(nav.X[i], nav.Y[i] + 1.5, nav.Z[i], nav.X[j], nav.Y[j] + 1, nav.Z[j] + s, SIGHT));
-      if (Math.abs(d - 12) < 1 && Math.abs(nav.X[i] - nav.X[j]) > 10 && Math.abs(nav.Y[i] - nav.Y[j]) < 0.1 && open) { pairs.push([i, j]); break; }
-    }
-  }
   const [shooter, runner] = people.map(p => p.h.seat);
-  [shooter, runner].forEach((p, n) => match.place(p, nav.X[pairs[0][n]], nav.Z[pairs[0][n]], 0, nav.Y[pairs[0][n]]));
-  match.players.forEach((p, i) => { if (p !== shooter && p !== runner) match.place(p, 2 + i, 2, 0); });
+  [0, 1].forEach(facing(match, shooter, runner));
 
-  let counted = 0, screen = 0, off = [];
-  const hurt = match.hurt;
-  match.hurt = function (p, by, ...rest) {
+  let counted = 0, screen = 0;
+  const off = [], hurt = match.hurt;
+  match.hurt = function (p, by, ...rest) { // nobody loses any health
     if (this.late) return hurt.call(this, p, by, ...rest);
     if (by === shooter && p === runner) counted++;
   };
@@ -199,14 +216,7 @@ test('what someone hits on their own screen counts, also on a slow line', () => 
     settle.apply(this, a);
     if (life === this.life) off.push(Math.hypot(p.x - x, p.z - z));
   };
-  for (; now < 64 * 40; now++) {
-    for (const p of people) while (p.up.length && p.up[0][0] <= now) match.receive(p.h, p.up.shift()[1]);
-    match.step();
-    for (const p of people) {
-      while (p.down.length && p.down[0][0] <= now) p.mirror.take(p.down.shift()[1]);
-      p.mirror.step();
-      p.mirror.flush();
-    }
+  for (let now = step(); now < 64 * 40; now = step()) {
     if (now < 128) continue;
     other.me.cmd.yaw = 0;
     other.me.cmd.f = Math.floor(now / 40) % 2 ? 1 : -1; // back and forth across the line of fire
@@ -220,7 +230,47 @@ test('what someone hits on their own screen counts, also on a slow line', () => 
     }
   }
   assert.ok(screen > 30, `enough hits to judge by: ${screen}`);
-  assert.ok(counted >= screen * 0.95 && counted <= screen * 1.05, `${screen} hits on screen, ${counted} counted`);
   off.sort((x, y) => x - y);
-  assert.ok(off[Math.floor(off.length * 0.98)] < 0.01, `walking is not pulled back, worst ${off.at(-1)} m`);
+  return { screen, counted, pulled: share => off[Math.floor(off.length * share)] };
+}
+
+test('what someone hits on their own screen counts, also on a slow line', () => {
+  const rng = new FL.Rng(3);
+  const { screen, counted, pulled } = shootOut(() => (70 + rng.next() * 30) / 1000 / DT); // 70 to 100 ms each way
+  assert.ok(counted >= screen * 0.95 && counted <= screen * 1.05, `${screen} hits on screen, ${counted} counted`);
+  assert.ok(pulled(0.98) < 0.01, `walking is not pulled back, ${pulled(0.98)} m`);
+});
+
+/* A lost message, and all that follow it, arrive one trip there and back later. */
+test('most of it still counts on a line that loses messages', () => {
+  const rng = new FL.Rng(3), way = 115 / 1000 / DT;
+  const { screen, counted, pulled } = shootOut(() => way + rng.next() + (rng.chance(0.03) ? way * 2 + 2 : 0));
+  assert.ok(counted >= screen * 0.8 && counted <= screen * 1.05, `${screen} hits on screen, ${counted} counted`);
+  assert.ok(pulled(0.98) < 0.02, `walking is hardly ever pulled back, ${pulled(0.98)} m`);
+});
+
+test('a bot takes notice of someone only when their screen shows the bot too', () => {
+  const match = new Match({ map: 'bottleyard', mode: 'team', length: 600, skill: 3, ff: false, rounds: 8 }, 7), way = 12;
+  const { people: [{ h, mirror }], step } = slowly(match, [0], () => way);
+  match.brains.think = () => {};
+  match.start();
+  const bot = match.players[5], put = facing(match, h.seat, bot);
+  put(0);
+  match.place(bot, 7, 2, 0);
+  let now = 0;
+  while (now < 128) now = step();
+  assert.ok(!match.sees(bot, h.seat));
+
+  put(1); // it steps into view
+  bot.yaw = FL.yawTo(h.seat.x - bot.x, h.seat.z - bot.z);
+  assert.ok(match.sees(bot, h.seat));
+  const steps = { shown: 0, noticed: 0 }, shown = mirror.players[bot.id];
+  for (const began = now; !steps.noticed && now < began + 128;) {
+    now = step();
+    bot.bot.look(DT);
+    if (Math.hypot(shown.x - bot.x, shown.z - bot.z) < 0.1) steps.shown ||= now - began;
+    if (bot.bot.mem.has(h.seat.id)) steps.noticed = now - began;
+  }
+  assert.ok(steps.shown >= way && steps.noticed >= steps.shown, JSON.stringify(steps));
+  assert.ok(steps.noticed <= steps.shown + way + 4, `and not much later: ${JSON.stringify(steps)}`);
 });

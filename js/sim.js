@@ -85,6 +85,10 @@
     inRect(p, r, m = 0) { return p.x >= r[0] - m && p.x <= r[2] + m && p.z >= r[1] - m && p.z <= r[3] + m; }
     siteAt(p) { for (const s of this.def.sites || []) if (this.inRect(p, s.r) && Math.abs(p.y - s.y) < 1.4) return s; return null; }
     clearView(ax, ay, az, bx, by, bz) { if (!this.world.clear(ax, ay, az, bx, by, bz, SIGHT)) return false; let d = 0; for (const s of this.smokes) d += s.depth(ax, ay, az, bx, by, bz, this.t); return d < 1.15; }
+    /* Whether p has a clear view of q's head or chest. */
+    sees(p, q) { const y = this.eyeY(p); return this.clearView(p.x, y, p.z, q.x, q.y + lerp(1.62, 1.15, q.duck), q.z) || this.clearView(p.x, y, p.z, q.x, q.y + 0.95, q.z); }
+    /* Whether p's screen shows q by now. Online that takes a moment, see server/match.js. */
+    shows() { return true; }
 
     /* ---------- loop ---------- */
     step() {
