@@ -2,13 +2,15 @@
    fixed 64 steps a second with no drawing, so the same code plays live or in tests. */
 'use strict';
 (() => {
-  const { clamp, lerp, wrap, fwd, yawTo, Rng, DEG, W, GEAR, MOVE, SHOT, SIGHT, NADE, recoil } = FL;
+  const { clamp, lerp, smooth, wrap, fwd, yawTo, Rng, DEG, W, GEAR, MOVE, SHOT, SIGHT, NADE, recoil } = FL;
   const DT = 1 / 64, HW = 0.36, STAND = 1.83, DUCK = 1.37, STEP = 0.46, GRAV = 20.3;
   const KILN = 0, WEIR = 1, NADES = ['flash', 'smoke', 'frag', 'burner', 'decoy'];
+  const EAGER = 0.15; // seconds a pull of the trigger waits for the gun to be ready
+  const AHEAD = 10; // steps someone walks on by themselves on a screen that has no news of them
   const NAMES = [
     ['Soot', 'Tinder', 'Ferro', 'Bramble', 'Clinker', 'Ember', 'Marl', 'Quill', 'Rasp', 'Scoria', 'Tallow', 'Umber'],
     ['Otter', 'Brine', 'Sedge', 'Pike', 'Lock', 'Heath', 'Juno', 'Mallow', 'Osier', 'Reed', 'Teal', 'Wren']];
-  const T = {}, T2 = {};
+  const T = {}, T2 = {}, WAY = {};
 
   /* Smoke is grown cell by cell from where it lands, so it fills rooms and stops at walls. */
   class Smoke {
@@ -51,6 +53,34 @@
     }
   }
 
+  /* ---------- the shape of a body ----------
+     The drawn body (Pose in actors.js) and the one that bullets meet (hitTest below) stand on the same legs. */
+
+  /* Elbow or knee: where the middle joint goes, bending towards the hint. */
+  const ik = (a, t, l1, l2, h) => { let d = [t[0] - a[0], t[1] - a[1], t[2] - a[2]], L = Math.hypot(...d) || 1e-4; const m = Math.min(L, (l1 + l2) * 0.999); d = d.map(v => v / L); const x = clamp((l1 * l1 - l2 * l2 + m * m) / (2 * m), -l1, l1), y = Math.sqrt(Math.max(0, l1 * l1 - x * x)), k = h[0] * d[0] + h[1] * d[1] + h[2] * d[2]; let p = [h[0] - d[0] * k, h[1] - d[1] * k, h[2] - d[2] * k]; const q = Math.hypot(...p) || 1; p = p.map(v => v / q); return [[0, 1, 2].map(i => a[i] + d[i] * x + p[i] * y), [0, 1, 2].map(i => a[i] + d[i] * m)]; };
+  /* Metres that two steps cover. */
+  const stride = (speed, duck) => Math.max(0.6, lerp(0.75, 1.75, clamp(speed / 5.5, 0, 1)) * lerp(1, 0.7, duck));
+  /* How far the hips turn away from where someone looks, towards the way they walk. */
+  const sidle = (vx, vz, yaw) => { const sy = Math.sin(yaw), cy = Math.cos(yaw), f = -vx * sy - vz * cy, s = vx * cy - vz * sy; return Math.hypot(vx, vz) > 0.5 ? clamp(Math.atan2(f < -0.4 ? s : -s, Math.abs(f) + 0.2), -1.1, 1.1) : 0; };
+  /* Hips and legs. speed may lag behind vx and vz; turn: see sidle; gait: 0 to 1 through two steps; duck and air: 0 to 1.
+     Gives the middle of the hips P, the ways they face (pf) and point right (pr), and for the left and the right leg: hip, knee,
+     ankle, and how far it is through its swing. */
+  const lower = ({ x, y, z, yaw, vx, vz, speed, turn, gait, duck, air }) => {
+    const F = [-Math.sin(yaw), 0, -Math.cos(yaw)], v = Math.hypot(vx, vz), f = vx * F[0] + vz * F[2], run = clamp(speed / 5.5, 0, 1), py = yaw + turn * 0.75, pf = [-Math.sin(py), 0, -Math.cos(py)], pr = [Math.cos(py), 0, -Math.sin(py)];
+    const lean = lerp(0.03, 0.2, duck) + run * 0.1 * Math.sign(f + 0.01) * (Math.abs(f) / (v + 0.1)), P = [x - F[0] * lean * 0.25, y + lerp(0.95, 0.53, duck) - 0.03 * run + Math.abs(Math.sin(gait * 6.283)) * 0.045 * run - 0.02 + air * 0.03, z - F[2] * lean * 0.25];
+    const reach = Math.min(0.42, speed * 0.115), still = 1 - Math.min(1, speed * 1.2), mv = v > 0.2 ? [vx / v, 0, vz / v] : pf, wide = lerp(0.1, 0.15, duck);
+    const legs = [-1, 1].map(g => {
+      const hip = [P[0] + pr[0] * g * 0.095, P[1] - 0.02, P[2] + pr[2] * g * 0.095], ph = (gait + (g < 0 ? 0 : 0.5)) % 1, sw = ph < 0.5 ? 0 : (ph - 0.5) * 2, along = (ph < 0.5 ? lerp(1, -1, ph * 2) : lerp(-1, 1, smooth(0, 1, sw))) * reach, lift = sw ? Math.sin(sw * 3.1416) * lerp(0.07, 0.24, run) * Math.min(1, speed) : 0, apart = still * (g < 0 ? 0.13 : -0.14) * (1 + duck * 0.9);
+      let foot = [x + pr[0] * g * wide + mv[0] * along + F[0] * apart, y + 0.09 + lift * (1 - still), z + pr[2] * g * wide + mv[2] * along + F[2] * apart]; if (duck > 0.5 && g > 0 && still > 0.5) foot[1] += 0.06 * duck;
+      if (air > 0.02) foot = [0, 1, 2].map(i => lerp(foot[i], hip[i] + F[i] * (g < 0 ? 0.2 : -0.12) - (i === 1 ? (g < 0 ? 0.52 : 0.66) : 0), air));
+      return [hip, ...ik(hip, foot, 0.43, 0.41, [pf[0] + pr[0] * g * 0.18, 0.1, pf[2] + pr[2] * g * 0.18]), sw];
+    });
+    return { F, P, pf, pr, run, lean, legs };
+  };
+  /* Shoulder, elbow and hand of the left and then the right arm, by what someone holds: in front of, to the right of and above the middle of the shoulders. */
+  const LONG = [[[0.1, -0.17, 0], [0.32, -0.09, -0.17], [0.48, 0.09, -0.11]], [[-0.08, 0.17, 0], [0.04, 0.28, -0.23], [0.2, 0.14, -0.11]]], SHORT = [[[0.03, -0.19, 0], [0.25, -0.14, -0.19], [0.41, 0.03, -0.1]], [[-0.02, 0.19, 0], [0.21, 0.21, -0.18], [0.4, 0.07, -0.1]]], FREE = [[[0.03, -0.19, 0], [-0.03, -0.39, -0.19], [0.14, -0.26, -0.29]], [[-0.02, 0.19, 0], [-0.02, 0.37, -0.23], [0.17, 0.23, -0.25]]];
+  const ARMS = { pistol: SHORT, melee: FREE, nade: FREE, charge: FREE };
+
   class Sim {
     constructor(map, opts = {}) {
       this.def = map.def; this.k = map.k; this.world = map.k.world; this.nav = map.nav;
@@ -69,8 +99,8 @@
     make(id, name, team, squad, human) {
       return {
         id, name, team, squad, human, own: human, bot: null, empty: false, alive: false, x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, duck: 0, ground: true, hp: 0, armor: 0, helm: false, kit: false, money: 800,
-        inv: { 1: null, 2: null, 2.5: null, 3: null, 4: [], 5: null }, slot: 3, item: null, last: 2, next: 0, ready: 0, reloadEnd: 0, shots: 0, shotT: -9, bloom: 0, scope: 0, scopeT: 0, pin: null, act: null, slow: 1, slowT: 0, flashT: 0, flashA: 0, flash0: 0,
-        cmd: { f: 0, s: 0, jump: 0, duck: 0, walk: 0, fire: 0, alt: 0, reload: 0, use: 0, slot: 0, yaw: 0, pitch: 0 }, was: { fire: 0, alt: 0, jump: 0, use: 0 }, step: 0, dmgBy: new Map(), k: 0, d: 0, a: 0, hs: 0, mvp: 0, pts: 0, dealt: 0, rk: 0, rdmg: 0, level: 0, deadAt: 0, spawnT: 0, bought: 0, spot: 0, landT: 0, auto: 0
+        inv: { 1: null, 2: null, 2.5: null, 3: null, 4: [], 5: null }, slot: 3, item: null, last: 2, next: 0, ready: 0, reloadEnd: 0, click: -9, shots: 0, shotT: -9, bloom: 0, scope: 0, scopeT: 0, pin: null, act: null, slow: 1, slowT: 0, flashT: 0, flashA: 0, flash0: 0,
+        cmd: { f: 0, s: 0, jump: 0, duck: 0, walk: 0, fire: 0, alt: 0, reload: 0, use: 0, slot: 0, yaw: 0, pitch: 0 }, was: { fire: 0, alt: 0, jump: 0, use: 0 }, step: 0, gait: 0, dmgBy: new Map(), k: 0, d: 0, a: 0, hs: 0, mvp: 0, pts: 0, dealt: 0, rk: 0, rdmg: 0, level: 0, deadAt: 0, spawnT: 0, bought: 0, spot: 0, landT: 0, auto: 0
       };
     }
     emit(t, o) { o = o || {}; o.t = t; this.ev.push(o); return o; }
@@ -141,7 +171,7 @@
       this.stepSlide(p, dt, hh);
       if (p.y < this.k.base - 4) this.hurt(p, null, 999, { part: 'leg', ap: 1 });
       /* footsteps */
-      const sp = Math.hypot(p.vx, p.vz);
+      const sp = Math.hypot(p.vx, p.vz); p.gait = (p.gait + sp * dt / stride(sp, p.duck)) % 1;
       if (p.ground && sp > 3.4) { p.step += sp * dt; if (p.step > 2.05) { p.step = 0; this.emit('step', { p, surf: p.surf ? p.surf.snd : 'stone' }); this.noise(p, 17, 'step'); } } else if (sp < 0.5) p.step = 1.2;
       p.was.fire = c.fire; p.was.alt = c.alt; p.was.jump = c.jump; p.was.use = c.use;
     }
@@ -215,7 +245,8 @@
     weapon(p, c, fire, alt, use) {
       const t = this.t, it = p.item, w = it.w; if (p.auto && t >= p.auto) { p.auto = 0; this.reload(p); }
       if (c.slot) { const n = c.slot; c.slot = 0; if (n === 'last') this.draw(p, p.last); else if (typeof n === 'string') this.draw(p, 4, n); else this.pickSlot(p, n); return; }
-      const idle = t - p.shotT; if (idle > 60 / (w.rpm || 60) * 1.25 && p.shots > 0) p.shots = Math.max(0, p.shots - DT * (10 + p.shots * 1.2)); // spray settles
+      if (fire && p.human) p.click = t; const eager = t - p.click < EAGER;
+      const idle = t - p.shotT, pause = 60 / (w.rpm || 60) * 1.25; if (idle > (p.human ? Math.min(pause, 0.32) : pause) && p.shots > 0) p.shots = Math.max(0, p.shots - DT * (10 + p.shots * 1.2)); // spray settles
       p.bloom = Math.max(0, p.bloom - DT * w.rec * (0.25 + p.bloom * 0.5));
       if (p.act || (c.use && !p.pin)) { this.useKey(p, c, use); if (p.act) return; } else if (p.act) this.cancel(p);
       if (this.frozen && w.cls !== 'melee') { if (c.reload) this.reload(p); this.finishReload(p); return; }
@@ -231,10 +262,10 @@
         return;
       }
       if (w.cls === 'charge') { if (c.fire) this.useKey(p, c, fire, true); return; }
-      if (w.cls === 'melee') { if ((c.fire || c.alt) && t >= p.next) { const heavy = !c.fire; p.next = t + (heavy ? 1.05 : 0.48); this.slash(p, w, heavy); } return; }
-      if ((w.auto ? c.fire : fire || (c.fire && c.hold)) && t >= p.next) {
-        if (it.ammo <= 0) { if (fire) this.emit('dry', { p }); if (it.res > 0) this.reload(p); else if (fire && w.id === 'prod') { p.inv[2.5] = null; this.draw(p, this.best(p)); } return; }
-        if (p.reloadEnd) { if (w.shells) { p.reloadEnd = 0; p.next = t + 0.25; return; } return; }
+      if (w.cls === 'melee') { if ((c.fire || c.alt || eager) && t >= p.next) { const heavy = !c.fire && !eager; p.click = -9; p.next = t + (heavy ? 1.05 : 0.48); this.slash(p, w, heavy); } return; }
+      if ((eager || (w.auto ? c.fire : fire || (c.fire && c.hold))) && t >= p.next) {
+        if (it.ammo <= 0) { p.click = -9; if (fire) this.emit('dry', { p }); if (it.res > 0) this.reload(p); else if (fire && w.id === 'prod') { p.inv[2.5] = null; this.draw(p, this.best(p)); } return; }
+        if (p.reloadEnd) { if (w.shells) { p.reloadEnd = 0; p.next = t + 0.25; if (p.human) p.click = p.next; } return; }
         this.shoot(p, it);
       }
     }
@@ -251,7 +282,7 @@
       return s + w.mov * mv * mv * (p.scope ? 0.8 : 1) + (p.ground ? 0 : w.jmp) + p.bloom + (this.t - p.landT < 0.2 ? 1.2 : 0);
     }
     shoot(p, it) {
-      const w = it.w, t = this.t; it.ammo--; p.next = Math.max(p.next + 60 / w.rpm, t + 60 / w.rpm - DT);
+      const w = it.w, t = this.t; p.click = -9; it.ammo--; p.next = Math.max(p.next + 60 / w.rpm, t + 60 / w.rpm - DT);
       const R = recoil(w, p.shots), cone = this.spread(p, w) * DEG, ox = p.x, oy = this.eyeY(p), oz = p.z, dice = p.cmd.seed ? DICE : this.rng; if (p.cmd.seed) DICE.s = p.cmd.seed; // an online shot brings its own dice, so both ends agree
       const ev = this.emit('shot', { p, w, hits: [], n: Math.floor(p.shots) });
       for (let i = 0; i < w.pellets; i++) {
@@ -266,7 +297,7 @@
       let left = w.range || 180, power = w.pen, mul = 1, gone = 0, wall = false; const path = { x, y, z, ex: 0, ey: 0, ez: 0, marks: [] };
       for (let n = 0; n < 6; n++) {
         this.world.ray(x, y, z, x + d.x * left, y + d.y * left, z + d.z * left, SHOT, T); const len = T.f * left, hit = T.b, hx = T.x, hy = T.y, hz = T.z, nx = T.nx, ny = T.ny, nz = T.nz;
-        const got = []; for (const q of this.players) { if (!q.alive || q === p) continue; const h = this.hitTest(q, x, y, z, d, len); if (h) got.push([h.t, q, h.part]); }
+        const got = []; for (const q of this.players) { if (!q.alive || q === p) continue; const h = this.meets(p, q, x, y, z, d, len); if (h) got.push([h.t, q, h.part]); }
         got.sort((a, b) => a[0] - b[0]);
         for (const [dist, q, part] of got) {
           if (q.team === p.team && !this.foe(p, q) && !this.o.ff) { continue; }
@@ -286,20 +317,37 @@
       return path;
     }
     inside(x, y, z) { const w = this.world, c = w.cells[Math.floor((z - w.z0) / FL.CELL) * w.nx + Math.floor((x - w.x0) / FL.CELL)]; if (!c) return null; for (const b of c) { if (!(b.mask & SHOT) || x <= b.x0 || x >= b.x1 || y <= b.y0 || y >= b.y1 || z <= b.z0 || z >= b.z1) continue; if (b.box) return b; const P = b.planes; let ok = true; for (let i = 0; i < P.length; i += 4) if (P[i] * x + P[i + 1] * y + P[i + 2] * z > P[i + 3]) { ok = false; break; } if (ok) return b; } return null; }
-    /* Body shape shared with the drawn model: joints of a standing or crouched person. */
-    body(p, o = {}) {
-      const d = p.duck, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw), lean = lerp(0.05, 0.16, d);
-      o.hx = p.x - sy * lean; o.hy = p.y + lerp(1.67, 1.2, d); o.hz = p.z - cy * lean; o.nx = p.x - sy * lean * 0.6; o.ny = p.y + lerp(1.46, 1.0, d); o.nz = p.z - cy * lean * 0.6;
-      o.py = p.y + lerp(0.96, 0.5, d); o.rx = cy; o.rz = -sy; return o;
+    /* Whether p's bullet hits q, and where. A person aims by a picture that is cmd.late steps old: whoever was on the line at some time
+       since then is hit, a head before anything else. Bots know where everyone is right now, but their bullets pass by arms: they hit often enough. */
+    meets(p, q, x, y, z, d, max) {
+      let got = this.hitTest(q, x, y, z, d, max); if (!p.human) return got && got.part !== 'arm' ? got : null;
+      if (Math.abs((q.x - x) * d.z - (q.z - z) * d.x) > 3) return got; // nowhere near the line
+      for (let k = 1; k <= (p.cmd.late || 0) && !(got && got.part === 'head'); k++) { const h = this.hitTest(this.before(p, q, k), x - p.vx * DT * k, y - p.vy * DT * k, z - p.vz * DT * k, d, max); if (h && (!got || got.part === 'arm' || h.part === 'head')) got = h; }
+      return got;
+    }
+    /* q as p's screen had them k steps ago. */
+    before(p, q, k) { const b = Object.create(q); for (const f of ['x', 'y', 'z']) b[f] = q[f] - q['v' + f] * DT * k; return b; }
+    /* Where a line meets someone's body first, and which part of it. The shape follows the drawn body. An arm only counts when nothing else is in the way. */
+    /* Puts q where a screen shows them at this step. a is the last thing known about them by then and b the next, if anything is. After the last
+       thing known they walk on for a few steps. An online page draws with this and the server judges shots with it, so what is hit there counts. */
+    pose(q, a, b, step) {
+      const k = b ? clamp((step - a.n) / (b.n - a.n), 0, 1) : 0, go = b ? b.gait - a.gait : 0; for (const f of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'duck', 'pitch']) q[f] = b ? lerp(a[f], b[f], k) : a[f];
+      q.yaw = b ? wrap(a.yaw + wrap(b.yaw - a.yaw) * k) : a.yaw; q.gait = (a.gait + (go - Math.round(go)) * k + 1) % 1; q.ground = a.ground;
+      if (!b && step > a.n) { const on = Math.min(step - a.n, AHEAD) * DT; this.world.trace(a.x, a.y + 1, a.z, a.x + a.vx * on, a.y + 1, a.z + a.vz * on, HW, 0.6, HW, MOVE, WAY); q.x = WAY.x; q.z = WAY.z; }
+      return q;
     }
     hitTest(p, x, y, z, d, max) {
       const cx = p.x - x, cy = p.y + 0.9 - y, cz = p.z - z, tc = cx * d.x + cy * d.y + cz * d.z; if (tc < -1 || tc > max + 1) return null;
       if (cx * cx + cy * cy + cz * cz - tc * tc > 1.35) return null;
-      const b = this.body(p, BB); let best = null; const put = (t, part) => { if (t !== null && t >= 0 && t < max && (!best || t < best.t)) best = { t, part }; };
-      put(raySphere(x, y, z, d, b.hx, b.hy, b.hz, 0.145), 'head');
-      const cyy = lerp(1.2, 0.78, p.duck) + p.y;
-      put(rayCapsule(x, y, z, d, p.x, cyy, p.z, b.nx, b.ny - 0.08, b.nz, 0.215), 'chest'); put(rayCapsule(x, y, z, d, p.x, b.py - 0.02, p.z, p.x, cyy - 0.04, p.z, 0.185), 'gut');
-      for (const s of [-1, 1]) put(rayCapsule(x, y, z, d, p.x + b.rx * 0.1 * s, b.py - 0.08, p.z + b.rz * 0.1 * s, p.x + b.rx * 0.13 * s, p.y + 0.1, p.z + b.rz * 0.13 * s, 0.1), 'leg');
+      const duck = p.act ? 1 : p.duck, sn = Math.sin(p.yaw), cs = Math.cos(p.yaw), nod = -0.3 * p.pitch; let best = null;
+      const at = (f, r, u) => [p.x - sn * f + cs * r, p.y + u, p.z - cs * f - sn * r], put = (part, r, a, b) => { const t = b ? rayCapsule(x, y, z, d, ...a, ...b, r) : raySphere(x, y, z, d, ...a, r); if (t !== null && t >= 0 && t < max && (!best || t < best.t)) best = { t, part }; };
+      put('head', 0.145, at(nod + lerp(0.01, 0.05, duck), 0, lerp(1.67, 1.24, duck)));
+      put('chest', 0.215, at(0, 0, lerp(1.2, 0.78, duck)), at(nod * 0.6 + lerp(0.01, 0.04, duck), 0, lerp(1.38, 0.95, duck))); put('gut', 0.185, at(0, 0, lerp(0.94, 0.48, duck)), at(0, 0, lerp(1.16, 0.74, duck)));
+      const L = lower({ x: p.x, y: p.y, z: p.z, yaw: p.yaw, vx: p.vx, vz: p.vz, speed: Math.hypot(p.vx, p.vz), turn: sidle(p.vx, p.vz, p.yaw), gait: p.gait, duck, air: p.ground ? 0 : 1 });
+      for (const [hip, knee, ankle] of L.legs) { put('leg', 0.095, hip, knee); put('leg', 0.075, knee, ankle); put('leg', 0.06, ankle, [ankle[0] + L.pf[0] * 0.17, ankle[1] - 0.045, ankle[2] + L.pf[2] * 0.17]); }
+      if (best) return best;
+      const c = Math.cos(p.pitch), s = Math.sin(p.pitch), f0 = nod * 0.6 + duck * 0.045, u0 = lerp(1.385, 0.955, duck), aimed = ([f, r, u]) => at(f0 + f * c - u * s, r, u0 + f * s + u * c);
+      for (const [shoulder, elbow, hand] of (p.item && ARMS[p.item.w.cls]) || LONG) { const e = aimed(elbow); put('arm', 0.07, at(f0 + shoulder[0], shoulder[1], u0), e); put('arm', 0.065, e, aimed(hand)); }
       return best;
     }
     slash(p, w, heavy) {
@@ -574,11 +622,11 @@
     release(p) { if (p.own) p.human = true; else { p.human = false; if (p.parked) { p.bot = p.parked; p.parked = null; } } }
     get me() { return this.players.find(p => p.human) || null; }
   }
-  const BB = {}, DICE = new Rng(1);
+  const DICE = new Rng(1);
   const raySphere = (x, y, z, d, cx, cy, cz, r) => { const a = x - cx, b = y - cy, c = z - cz, B = a * d.x + b * d.y + c * d.z, C = a * a + b * b + c * c - r * r, D = B * B - C; return D < 0 ? null : -B - Math.sqrt(D); };
   const rayCapsule = (x, y, z, d, ax, ay, az, bx, by, bz, r) => { // closest approach of ray and segment, then chord
     const ux = bx - ax, uy = by - ay, uz = bz - az, wx = x - ax, wy = y - ay, wz = z - az, b = d.x * ux + d.y * uy + d.z * uz, c = ux * ux + uy * uy + uz * uz, p = d.x * wx + d.y * wy + d.z * wz, e = ux * wx + uy * wy + uz * wz, D = c - b * b;
     let s = D < 1e-6 ? 0 : clamp((e - b * p) / D, 0, 1); let t = b * s - p; const qx = ax + ux * s, qy = ay + uy * s, qz = az + uz * s; return raySphere(x, y, z, d, qx, qy, qz, r);
   };
-  Object.assign(FL, { Sim, Smoke, DT, KILN, WEIR, NADES, STAND, DUCK, HW });
+  Object.assign(FL, { Sim, Smoke, DT, KILN, WEIR, NADES, STAND, DUCK, HW, ik, lower, sidle, stride });
 })();

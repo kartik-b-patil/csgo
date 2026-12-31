@@ -11,7 +11,8 @@
 const FL = require('./engine.js');
 const { Sim, Brains, Wire, DT, clamp } = FL, { REACH } = Wire;
 
-const PAST = 64;           // steps of positions kept to judge shots by: more than REACH and SAVED together
+const PAST = 128;          // steps of positions kept to judge shots by: more than REACH, SPARE, SAVED and SAVED again together
+const SPARE = 8;           // steps further back than REACH a shot may still be judged, for lines that are held up again and again
 const LINE = 4;            // inputs allowed to wait in line without steps to spend them on; more would feel slow
 const SAVED = 24;          // steps a body can be behind the match, frozen until the inputs come, before it stops and falls by itself
 const RUSH = 3;            // inputs acted on in one step while catching up
@@ -25,6 +26,10 @@ const SHOWN = new Set(['step', 'jump', 'land', 'draw', 'scope', 'pin', 'toss', '
 const TALLY = ['k', 'd', 'a', 'hs', 'mvp', 'pts', 'dealt'];
 const ROUNDS = new Set(FL.MODES.filter(m => m.rounds).map(m => m.id)); // one life in each round
 const STILL = { f: 0, s: 0, jump: 0, duck: 0, walk: 0, fire: 0, alt: 0, reload: 0, use: 0, slot: 0 };
+
+const POSE = ['x', 'y', 'z', 'duck', 'yaw', 'pitch', 'gait', 'vx', 'vy', 'vz', 'ground']; // of a body, as far as bullets are concerned
+const ROW = POSE.length + 1; // and whether it was there
+const at = i => i & (PAST - 1);
 
 const world = new Wire.Pen(8192);
 const page = new Wire.Pen(1 << 18);
@@ -41,7 +46,7 @@ class Match extends Sim {
     this.ids = 0;
     for (const p of this.players) {
       Object.assign(p, { net: null, person: false, empty: !this.o.bots, pic: '', look: null, lag: null, bots: p.name,
-        sitter: '', past: new Float64Array(PAST * 6), noted: 0 }); // sitter: who sat here last
+        sitter: '', past: new Float64Array(PAST * ROW), noted: 0, told: new Float64Array(PAST) }); // sitter: who sat here last
     }
   }
 
@@ -51,7 +56,7 @@ class Match extends Sim {
   sit(i, user) {
     const p = this.players[i];
     const h = { user, seat: p, body: p, post: null, load: null, awake: false, queue: [], due: [], owed: 0, least: 99,
-      line: 99, ack: 0, life: 0, view: 0, hush: 0, orders: 0, seen: {}, news: [] };
+      line: 99, ack: 0, life: 0, view: 0, lead: 0, views: [], hush: 0, orders: 0, seen: {}, news: [] };
     if (p.net) this.release(p); // someone who had carried on as this bot goes back to their own seat
     p.person = true;
     p.name = user.name;
@@ -78,7 +83,7 @@ class Match extends Sim {
   }
   /* post(bytes) sends to the person; load() says how many bytes are still waiting to go. */
   connect(h, post, load) {
-    Object.assign(h, { post, load, seen: {}, news: [], queue: [], due: [], ack: 0 });
+    Object.assign(h, { post, load, seen: {}, news: [], queue: [], due: [], views: [], ack: 0 });
     this.wake(h);
   }
   disconnect(h) {
@@ -168,20 +173,26 @@ class Match extends Sim {
     }
     const use = c => { h.owed--; h.due.push([c, h.owed]); };
     if (h.owed < SAVED) h.owed++;
-    while (Q.length > h.owed + LINE) h.ack = Q.shift().seq;
+    while (Q.length > h.owed + LINE) this.skip(h);
     h.hush++;
     for (let n = Math.min(RUSH, h.owed, Q.length); n > 0; n--) { h.ack = Q[0].seq; h.hush = 0; use(Q.shift()); }
-    if (h.hush > SAVED) use({ ...STILL, yaw: h.body.yaw, pitch: h.body.pitch, view: this.n, life: h.life & 255 });
+    if (h.hush > SAVED) use({ ...STILL, yaw: h.body.yaw, pitch: h.body.pitch, view: this.n, lead: 0, life: h.life & 255 });
     if (h.hush > AWAY) return this.rest(h);
     /* Steps that stay owed, or inputs that stay in line, are not coming back: let them go, once a second. */
     h.least = Math.min(h.least, h.owed);
     h.line = Math.min(h.line, Q.length);
     if (this.n % 64 === 0) {
       h.owed -= h.least;
-      for (; h.line > 1; h.line--) h.ack = Q.shift().seq;
+      for (; h.line > 1; h.line--) this.skip(h);
       h.least = h.line = 99;
     }
     if (!h.body.alive) for (const [c] of h.due.splice(0)) this.grant(h, c);
+  }
+  /* Let one input go without acting on it: one without a shot or a request in it, if there is one. */
+  skip(h) {
+    const Q = h.queue, i = Math.max(0, Q.findIndex(c => !c.fire && !c.alt && !c.asks)), [c] = Q.splice(i, 1);
+    if (i === 0) h.ack = c.seq;
+    h.views[c.seq & 31] = c;
   }
   /* What a person asked for besides moving and shooting. */
   grant(h, c) { if (c.life === (h.life & 255)) for (const [k, v] of (c.asks || []).slice(0, ASKS)) this.ask(h.body, k, v); }
@@ -201,6 +212,8 @@ class Match extends Sim {
       if (p.alive && p.net === h && c.life === (h.life & 255)) {
         this.grant(h, c);
         h.view = c.view;
+        h.lead = c.lead;
+        h.views[c.seq & 31] = c;
         p.cmd = c;
         if (p.alive && p.item) super.tickPlayer(p);
       }
@@ -240,17 +253,33 @@ class Match extends Sim {
   slash(p, ...cut) { return p.net ? this.back(p.net, () => super.slash(p, ...cut)) : super.slash(p, ...cut); }
   /* Where this body was at step k of its own time. */
   note(p, k) {
-    const row = [p.x, p.y, p.z, p.duck, p.yaw, p.alive ? 1 : 0];
-    for (let i = Math.min(k, Math.max(p.noted + 1, k - PAST + 1)); i <= k; i++) p.past.set(row, (i & (PAST - 1)) * 6);
+    const row = [...POSE.map(f => p[f]), p.alive ? 1 : 0];
+    for (let i = Math.min(k, Math.max(p.noted + 1, k - PAST + 1)); i <= k; i++) p.past.set(row, at(i) * ROW);
     p.noted = k;
   }
-  /* Where this person saw q when they made the input acted on last. How far back that can be is counted from their own
-     time, so that inputs held up on the way do not count against them. */
-  saw(h, q) {
-    const own = this.n - Math.max(h.owed, Math.round(this.behind / DT)), view = clamp(h.view, own - REACH, this.n);
-    const i = (Math.min(view, q.noted) & (PAST - 1)) * 6;
-    const [x, y, z, duck, yaw, there] = q.past.subarray(i, i + 6);
-    return { x, y: there ? y : -500, z, duck, yaw }; // -500: they had not come back yet
+  /* The same, read back as a point on their way: see pose() in js/sim.js. */
+  placed(p, k) {
+    const i = at(k) * ROW, row = { n: k, alive: p.past[i + POSE.length] };
+    POSE.forEach((f, j) => { row[f] = p.past[i + j]; });
+    return row;
+  }
+  /* Where this person saw q when they made the input acted on last. It is worked out from the updates that had reached
+     them, the way their screen does it: when the next one is held up, their screen lets q walk on. How far back all that
+     can be is counted from their own time, so that inputs held up on the way do not count against them. */
+  saw(h, q, { view, lead } = h) {
+    const own = this.n - Math.max(h.owed, Math.round(this.behind / DT)), then = {};
+    view = clamp(view, own - REACH - SPARE, this.n);
+    let u = clamp(view + lead, view - 10, this.n), next = 0; // the newest update they had
+    for (u -= u & 1; q.told[at(u)] > view; u -= 2) next = q.told[at(u)];
+    const a = this.placed(q, q.told[at(u)]), b = next ? this.placed(q, next) : null;
+    this.pose(then, a, b && b.alive ? b : null, view);
+    if (!a.alive) then.y = -500; // they had not come back yet
+    return then;
+  }
+  /* And where they saw q k steps earlier, from the input they made then. */
+  before(p, q, k) {
+    const h = p.net, c = h && h.views[(p.cmd.seq - k) & 31];
+    return c && c.seq === p.cmd.seq - k ? Object.assign(Object.create(q), this.saw(h, q, c)) : super.before(p, q, k);
   }
   /* A bot takes notice of someone only when their screen shows it too. By then it has been in view for a moment here. */
   shows(p, q) { return !p.net || this.sees(p, this.saw(p.net, q)); }
@@ -259,12 +288,12 @@ class Match extends Sim {
     const now = [];
     for (const q of this.players) {
       if (q === h.body) continue;
-      now.push([q, q.x, q.y, q.z, q.duck, q.yaw]);
+      now.push([q, Object.fromEntries(POSE.map(f => [f, q[f]]))]);
       Object.assign(q, this.saw(h, q));
     }
     this.late = [];
     let out;
-    try { out = f(); } finally { for (const [q, x, y, z, duck, yaw] of now) Object.assign(q, { x, y, z, duck, yaw }); }
+    try { out = f(); } finally { for (const [q, is] of now) Object.assign(q, is); }
     const late = this.late;
     this.late = null;
     for (const hit of late) this.hurt(...hit);
@@ -276,7 +305,10 @@ class Match extends Sim {
   step() {
     for (const h of this.people) this.feed(h);
     super.step();
-    for (const p of this.players) this.note(p, this.n - (p.net ? p.net.owed : 0));
+    for (const p of this.players) {
+      this.note(p, this.n - (p.net ? p.net.owed : 0));
+      p.told[at(this.n)] = p.noted; // the newest step of theirs that an update sent now tells of
+    }
     for (const L of [this.shells, this.smokes, this.fires]) for (const q of L) q.id ??= ++this.ids;
     this.report();
     if (this.n % 2 === 0) this.send();

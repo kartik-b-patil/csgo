@@ -76,6 +76,7 @@
       for (let a = 0; a < n; a++) { if (!this.ok[a]) continue; for (let k = 0; k < 8; k++) if (link[a * 8 + k] < 0) { wd[a] = 0; cur.push(a); break; } }
       for (let d = 1; d <= 6 && cur.length; d++) { const nxt = []; for (const a of cur) for (let k = 0; k < 8; k++) { const b = link[a * 8 + k]; if (b >= 0 && wd[b] > d) { wd[b] = d; nxt.push(b); } } cur = nxt; }
       this.heat = new Float32Array(n); // extra cost: fire, recent deaths
+      const W = this.sw = Math.ceil(this.nx * S / 6) + 1; this.sq = new Uint16Array(n); for (let a = 0; a < n; a++) this.sq[a] = Math.floor(this.Z[a] / 6) * W + Math.floor(this.X[a] / 6); // the square of six metres it is in
       this.g = new Float32Array(n); this.from = new Int32Array(n); this.mark = new Uint32Array(n); this.done = new Uint32Array(n); this.count = { n: 0 };
       this.heap = new Int32Array(n * 2 + 16); this.hf = new Float32Array(n * 2 + 16);
       this.list = []; for (let a = 0; a < n; a++) if (this.ok[a]) this.list.push(a);
@@ -97,8 +98,8 @@
     /* A* from node a to node b. opt.noise varies routes between bots; opt.avoid(n) adds cost. */
     path(a, b, opt = {}) {
       if (a < 0 || b < 0) return null;
-      const { X, Y, Z, link, drop, wd, g, from, mark, done, heap, hf, heat } = this, t = ++this.count.n;
-      const noise = opt.noise || 0, seed = opt.seed || 0, avoid = opt.avoid, max = opt.max || 1e9;
+      const { X, Y, Z, link, drop, wd, duck, g, from, mark, done, heap, hf, heat } = this, t = ++this.count.n;
+      const noise = opt.noise || 0, seed = opt.seed || 0, avoid = opt.avoid, max = opt.max || 1e9, { sq, sw } = this, taste = noise ? new Float64Array(sw * (Math.ceil(this.nz * S / 6) + 1)) : null; if (noise) for (let i = 0; i < taste.length; i++) { const h = Math.sin((i % sw) * 12.99 + Math.floor(i / sw) * 78.23 + seed * 3.17) * 43758.5; taste[i] = noise * (h - Math.floor(h)); }
       const H = n => { const dx = Math.abs(X[n] - X[b]), dz = Math.abs(Z[n] - Z[b]); return Math.max(dx, dz) + 0.414 * Math.min(dx, dz) + Math.abs(Y[n] - Y[b]) * 0.3; };
       let size = 0;
       const push = (n, f) => { let i = size++; while (i > 0) { const p = (i - 1) >> 1; if (hf[p] <= f) break; heap[i] = heap[p]; hf[i] = hf[p]; i = p; } heap[i] = n; hf[i] = f; };
@@ -107,18 +108,19 @@
         for (;;) { let c = i * 2 + 1; if (c >= size) break; if (c + 1 < size && hf[c + 1] < hf[c]) c++; if (hf[c] >= f) break; heap[i] = heap[c]; hf[i] = hf[c]; i = c; }
         heap[i] = m; hf[i] = f; return n;
       };
+      let c = a;
+      const relax = (n, len) => {
+        if (done[n] === t) return;
+        let m = 1 + Math.max(0, 3 - wd[n]) * 0.28 + heat[n] + (duck[n] ? 0.6 : 0);
+        if (noise) m += taste[sq[n]];
+        if (avoid) m += avoid(n);
+        const v = g[c] + len * m;
+        if (v < max && (mark[n] !== t || v < g[n])) { mark[n] = t; g[n] = v; from[n] = c; push(n, v + H(n)); }
+      };
       g[a] = 0; from[a] = -1; mark[a] = t; push(a, H(a));
       while (size) {
-        const c = pop(); if (done[c] === t) continue; done[c] = t;
+        c = pop(); if (done[c] === t) continue; done[c] = t;
         if (c === b) { const p = []; for (let n = b; n >= 0; n = from[n]) p.push(n); this.cost = g[b]; return p.reverse(); }
-        const relax = (n, len) => {
-          if (done[n] === t) return;
-          let m = 1 + Math.max(0, 3 - wd[n]) * 0.28 + heat[n] + (this.duck[n] ? 0.6 : 0);
-          if (noise) { const hx = Math.floor(X[n] / 6), hz = Math.floor(Z[n] / 6), h = Math.sin(hx * 12.99 + hz * 78.23 + seed * 3.17) * 43758.5; m += noise * (h - Math.floor(h)); }
-          if (avoid) m += avoid(n);
-          const v = g[c] + len * m;
-          if (v < max && (mark[n] !== t || v < g[n])) { mark[n] = t; g[n] = v; from[n] = c; push(n, v + H(n)); }
-        };
         for (let k = 0; k < 8; k++) { const n = link[c * 8 + k]; if (n >= 0) relax(n, (k & 1 ? 0.7071 : 0.5) + Math.abs(Y[n] - Y[c]) * 0.3); }
         const dr = drop.get(c); if (dr) for (const n of dr) relax(n, 1.6 + (Y[c] - Y[n]) * 0.9);
       }

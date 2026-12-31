@@ -5,7 +5,15 @@
   const { clamp, lerp, smooth, hex, lin, fwd, SHOT, SIGHT } = FL, COMMON = FL.GLSL.COMMON, VCOM = COMMON.replace(/vec3 bump\(.*\n/, ''); // derivatives do not exist in vertex shaders
   const col = h => lin(hex(h)), rnd = (a, b) => a + Math.random() * (b - a), mul = (a, b) => [a[0] * b[0], a[1] * b[1], a[2] * b[2]], MARKS = 260, BLOBS = 28, MAXP = 1500;
   const POWDER = [col('#c8562e'), col('#2f9a9c'), col('#e0a83a')], BRASS = col('#c9973f'), WHITE = [1, 1, 1];
-  const LD = 'uniform sampler2D uDep; uniform vec2 uInv; float ld(float d){ return 42./(420.05-(d*2.-1.)*419.95); }\n';
+  /* How far away the surface behind an effect is, from what the picture kept of it. */
+  const LD = `uniform sampler2D uDep; uniform vec2 uInv; float ld(float d){
+#ifdef DIST
+ return d;
+#else
+ return 42./(420.05-(d*2.-1.)*419.95);
+#endif
+}
+`;
   const SP_VS = `layout(location=0) in vec4 aA; layout(location=1) in vec4 aB; layout(location=2) in vec4 aC; uniform mat4 uVP; uniform vec3 uR,uU; out vec2 vT; out vec2 vR; flat out vec4 vB; out vec4 vC; out vec3 vP; out float vZ;
 void main(){ vec2 q=vec2(float(gl_VertexID&1),float(gl_VertexID>>1))*2.-1.; float s=sin(aB.x),c=cos(aB.x); vR=vec2(q.x*c-q.y*s,q.x*s+q.y*c); vec3 p=aA.xyz+(uR*vR.x+uU*vR.y)*aA.w; vT=q; vB=aB; vC=aC; vP=p; gl_Position=uVP*vec4(p,1.); vZ=gl_Position.w; }`;
   /* kinds: 0 puff, 1 chip, 2 flame, 3 star, 4 glow, 5 ring, 6 fireball */
@@ -25,10 +33,18 @@ void main(){ float r2=dot(vT,vT); if(r2>1.) discard; float r=sqrt(r2),k=vB.y,age
   const VOL_FS = COMMON + LD + `in vec3 vP; out vec4 o; uniform sampler3D uVol,uN3; uniform vec3 uO,uS,uF,uAU,uAD,uTint; uniform vec4 uH[6]; uniform float uHs[6]; uniform float uGrow,uFade;
 void main(){ vec3 d=normalize(vP-uEye),iv=1./d,a=(uO-uEye)*iv,b=(uO+uS-uEye)*iv,mn=min(a,b),mx=max(a,b); float t0=max(max(mn.x,mn.y),max(mn.z,.06)),t1=min(mx.x,min(mx.y,mx.z)); t1=min(t1,ld(texture(uDep,gl_FragCoord.xy*uInv).r)/max(.05,dot(d,uF))); if(t1<=t0) discard;
  float st=max(.11,(t1-t0)/float(STEPS)),j=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))),T=1.; vec3 C=vec3(0); float ph=.6+1.3*pow(max(0.,dot(d,uSun)),5.);
- for(int i=0;i<STEPS;i++){ float t=t0+(float(i)+j)*st; if(t>t1) break; vec3 p=uEye+d*t,q=(p-uO)/uS; vec4 v0=texture(uVol,q.xzy); if(v0.r<.012) continue; vec3 np=p*.21+vec3(0.,-uTime*.016,uTime*.011); vec4 na=texture(uN3,np),nb=texture(uN3,np.yzx*2.3+.37); vec3 w=vec3(na.r-.5,(nb.r-.5)*.8,na.g-.5); vec4 v=texture(uVol,((p+w*2.3-uO)/uS).xzy); v.r=min(v.r,v0.r*3.); v.b=max(v.b,v0.b-.1); float n=na.r*.55+nb.g*.45,e=clamp(v.r*1.7-n*(1.35-v.r*.75),0.,1.),lit=clamp(.5+(n-texture(uN3,np+uSun*.09).r*.55-texture(uN3,(np+uSun*.09).yzx*2.3+.37).g*.45)*2.6,0.,1.); e*=smoothstep(0.,.16,uGrow-v.b); e*=smoothstep(0.,.35,uFade*1.4-n*.9+.12*uFade); for(int h=0;h<6;h++){ if(uHs[h]<=0.) continue; e*=mix(1.,smoothstep(.5,1.05,length(p-uH[h].xyz)/uH[h].w),uHs[h]); } if(e<.004) continue;
+ for(int i=0;i<STEPS;i++){ float t=t0+(float(i)+j)*st; if(t>t1) break; vec3 p=uEye+d*t,q=(p-uO)/uS; vec4 v0=texture(uVol,q.xzy); if(v0.r<.012) continue; vec3 np=p*.21+vec3(0.,-uTime*.016,uTime*.011); vec4 na=texture(uN3,np),nb=texture(uN3,np.yzx*2.3+.37); vec3 w=vec3(na.r-.5,(nb.r-.5)*.8,na.g-.5); vec4 v=texture(uVol,((p+w*2.3-uO)/uS).xzy); v.r=min(v.r,v0.r*3.); v.b=max(v.b,v0.b-.1); float n=na.r*.55+nb.g*.45,e=clamp(v.r*1.7-n*(1.35-v.r*.75),0.,1.); e*=smoothstep(0.,.16,uGrow-v.b); e*=smoothstep(0.,.35,uFade*1.4-n*.9+.12*uFade); for(int h=0;h<6;h++){ if(uHs[h]<=0.) break; e*=mix(1.,smoothstep(.5,1.05,length(p-uH[h].xyz)/uH[h].w),uHs[h]); } if(e<.004) continue;
+  float lit=clamp(.5+(n-texture(uN3,np+uSun*.09).r*.55-texture(uN3,(np+uSun*.09).yzx*2.3+.37).g*.45)*2.6,0.,1.);
   vec3 m=(uSM*vec4(p,1.)).xyz*.5+.5; float s=texture(uShS,vec3(m.xy,m.z-.0005))*v.g; vec3 L=mix(uAD,uAU,clamp(q.y*1.5,0.,1.))*(.62+.45*v.g)*(.62+.7*lit)+uSunC*s*ph*(.3+.62*lit)+lights(p,-d)*.7; float k=1.-exp(-e*4.6*st); C+=T*k*L*uTint; T*=1.-k; if(T<.02) break; }
  float al=1.-T; if(al<.003) discard; vec3 c=fog(C/al,uEye+d*mix(t0,t1,.3)); o=vec4(outc(c).rgb*al,al); }`;
-  const JOIN_FS = LD + 'in vec2 vUv; out vec4 o; uniform sampler2D uT; uniform vec2 uHs; void main(){ float z=ld(texture(uDep,vUv).r),w=0.; vec2 p=vUv*uHs-.5,b=floor(p),f=p-b; vec4 s=vec4(0); for(int y=-1;y<=2;y++)for(int x=-1;x<=2;x++){ vec2 q=vec2(x,y); vec2 c=(b+q+.5)/uHs; float d=ld(texture(uDep,c).r); vec2 g=max(vec2(0),1.-abs(q-f)*.55); float k=g.x*g.y/(.02+abs(d-z)/z)+1e-6; s+=textureLod(uT,c,0.)*k; w+=k; } o=s/w; if(o.a<.003) discard; }';
+  /* The smoke is drawn at half the size. Here it goes over the picture: each pixel takes from the 4 by 4 around it, from those as far away as itself.
+     Where all of them are, four reads between pixels give the same sum as sixteen. Only the edges of things need them one by one. */
+  const JOIN_FS = LD + `in vec2 vUv; out vec4 o; uniform sampler2D uT; uniform vec2 uHs; uniform vec4 uS,uDs; vec4 at(vec2 u){ return textureLod(uT,min(u*uS.xy,uS.zw),0.); } float far(vec2 u){ return ld(texture(uDep,min(u*uDs.xy,uDs.zw)).r); }
+void main(){ vec2 p=vUv*uHs-.5,b=floor(p),f=p-b,g0=1.-(1.+f)*.55,g1=1.-f*.55,g2=1.-(1.-f)*.55,g3=1.-(2.-f)*.55; g0=max(g0,0.); g3=max(g3,0.); vec2 u=g0+g1,v=g2+g3,A=(b-.5+g1/u)/uHs,B=(b+1.5+g3/v)/uHs;
+ vec4 s=at(A)*u.x*u.y+at(vec2(B.x,A.y))*v.x*u.y+at(vec2(A.x,B.y))*u.x*v.y+at(B)*v.x*v.y; if(s.a<=0.) discard; float w=(u.x+v.x)*(u.y+v.y);
+ float z=far(vUv); vec2 e0=(b-.5)/uHs,e1=(b+2.5)/uHs; vec4 d=abs(vec4(far(e0),far(e1),far(vec2(e0.x,e1.y)),far(vec2(e1.x,e0.y)))-z);
+ if(max(max(d.x,d.y),max(d.z,d.w))>.03*z){ s=vec4(0); w=0.; for(int y=-1;y<=2;y++)for(int x=-1;x<=2;x++){ vec2 q=vec2(x,y); vec2 c=(b+q+.5)/uHs; vec2 g=max(vec2(0),1.-abs(q-f)*.55); float k=g.x*g.y/(.02+abs(far(c)-z)/z)+1e-6; s+=at(c)*k; w+=k; } }
+ o=s/w; if(o.a<.003) discard; }`;
   const FL_VS = VCOM + LD + `uniform mat4 uVP; uniform vec3 uR,uU; uniform sampler2D uRoof; uniform vec2 uRs; out vec2 vT; out vec4 vC; out float vZ; float h(float n){ return fract(sin(n)*43758.5453); }
 void main(){ float i=float(gl_InstanceID),a=h(i*1.7+.1),b=h(i*2.3+.7),c=h(i*3.1+.9); vec2 q=vec2(float(gl_VertexID&1),float(gl_VertexID>>1))*2.-1.;
 #ifdef SNOW
@@ -149,7 +165,7 @@ void main(){ float i=float(gl_InstanceID),a=h(i*1.7+.1),b=h(i*2.3+.7),c=h(i*3.1+
 
   Object.assign(FL.Renderer.prototype, {
     initFx() {
-      const G = this.G, gl = G.gl, P = this.P, D = { TAPS: 1, STEPS: this.q.smoke }, fx = this.fx = new Fx(this); P.sprite = G.program(SP_VS, SP_FS, D); P.beam = G.program(BM_VS, BM_FS, D); P.vol = G.program(VOL_VS, VOL_FS, D); P.join = G.program(G.FULL, JOIN_FS); P.snow = G.program(FL_VS, FL_FS, { ...D, SNOW: true }); P.mote = G.program(FL_VS, FL_FS, D);
+      const G = this.G, gl = G.gl, P = this.P, D = { TAPS: 1, STEPS: this.q.smoke, DIST: this.far }, fx = this.fx = new Fx(this); P.sprite = G.program(SP_VS, SP_FS, D); P.beam = G.program(BM_VS, BM_FS, D); P.vol = G.program(VOL_VS, VOL_FS, D); P.join = G.program(G.FULL, JOIN_FS, D); P.snow = G.program(FL_VS, FL_FS, { ...D, SNOW: true }); P.mote = G.program(FL_VS, FL_FS, D);
       fx.buf = {}; for (const k of ['sa', 'sg', 'ba', 'bg']) { const b = G.buf(MAXP * 48 * 1, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW); fx.buf[k] = { b, vao: G.vao(b, 48, [[0, 4, gl.FLOAT, false, 0], [1, 4, gl.FLOAT, false, 16], [2, 4, gl.FLOAT, false, 32]], null, true) }; }
       const N = MARKS + BLOBS, I = new Uint16Array(N * 6); for (let i = 0; i < N; i++) I.set([0, 1, 2, 0, 2, 3].map(v => v + i * 4), i * 6); fx.mb = G.buf(N * 144, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW); fx.mvao = G.vao(fx.mb, 36, [[0, 3, gl.FLOAT, false, 0], [1, 2, gl.FLOAT, false, 12], [2, 3, gl.BYTE, true, 20], [3, 4, gl.UNSIGNED_BYTE, true, 24], [4, 4, gl.UNSIGNED_BYTE, true, 28]], G.buf(I, gl.ELEMENT_ARRAY_BUFFER));
       /* tiling 3D noise for the smoke */
@@ -162,11 +178,11 @@ void main(){ float i=float(gl_InstanceID),a=h(i*1.7+.1),b=h(i*2.3+.7),c=h(i*3.1+
       this.env(this.P.sign).set({ uArt: this.artTex }); gl.bindVertexArray(fx.mvao); if (b.length) gl.drawElements(gl.TRIANGLES, b.length * 6, gl.UNSIGNED_SHORT, MARKS * 12); if (fx.mn) gl.drawElements(gl.TRIANGLES, fx.mn * 6, gl.UNSIGNED_SHORT, 0);
     },
     drawFx() {
-      const fx = this.fx, G = this.G, gl = G.gl, T = this.T, P = this.P, c = this.cam, F = fwd(c.yaw, c.pitch), Rt = [Math.cos(c.yaw), 0, -Math.sin(c.yaw)], U = [Rt[1] * F.z - Rt[2] * F.y, Rt[2] * F.x - Rt[0] * F.z, Rt[0] * F.y - Rt[1] * F.x], inv = [1 / T.w, 1 / T.h]; gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+      const fx = this.fx, G = this.G, gl = G.gl, T = this.T, P = this.P, c = this.cam, F = fwd(c.yaw, c.pitch), Rt = [Math.cos(c.yaw), 0, -Math.sin(c.yaw)], U = [Rt[1] * F.z - Rt[2] * F.y, Rt[2] * F.x - Rt[0] * F.z, Rt[0] * F.y - Rt[1] * F.x], inv = [1 / T.W, 1 / T.H], hf = T.half; gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
       const V = [...fx.V.values()].filter(v => v.m.amount(fx.t) > 0 && this.visible(v.m.o, v.hi)); if (V.length) {
-        const e = this.eye, far = v => (v.m.x - e[0]) ** 2 + (v.m.z - e[2]) ** 2; V.sort((a, b) => far(b) - far(a)); gl.bindFramebuffer(gl.FRAMEBUFFER, T.halfF); gl.viewport(0, 0, T.hw, T.hh); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.clearColor(0, 0, 0, 1); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); gl.bindVertexArray(G.empty);
-        for (const v of V) { const m = v.m, H = new Float32Array(24), S = new Float32Array(6), age = fx.t - m.t0; m.holes.filter(h => fx.t - h.t < 2.2).slice(-6).forEach((h, i) => { const a = fx.t - h.t; H.set([h.x, h.y, h.z, h.r * Math.min(1, 0.4 + a * 7)], i * 4); S[i] = 1 - smooth(1.2, 2.2, a); }); this.env(P.vol).set({ uVol: v.tex, uN3: fx.n3, uDep: T.dep, uInv: [1 / T.hw, 1 / T.hh], uO: m.o, uS: v.s, uF: [F.x, F.y, F.z], uAU: v.up, uAD: v.dn, uTint: m.team ? [0.84, 0.9, 0.92] : [0.93, 0.88, 0.83], uH: H, uHs: S, uGrow: Math.min(1.2, age / 0.8), uFade: clamp((m.life - age) / 2.6, 0, 1) }); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 14); }
-        gl.cullFace(gl.BACK); gl.disable(gl.CULL_FACE); gl.bindFramebuffer(gl.FRAMEBUFFER, T.trans); gl.viewport(0, 0, T.w, T.h); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA); P.join.use().set({ uT: T.half, uDep: T.dep, uHs: [T.hw, T.hh] }); G.full();
+        const e = this.eye, far = v => (v.m.x - e[0]) ** 2 + (v.m.z - e[2]) ** 2; V.sort((a, b) => far(b) - far(a)); gl.bindFramebuffer(gl.FRAMEBUFFER, hf.f); gl.viewport(0, 0, hf.w, hf.h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.clearColor(0, 0, 0, 1); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); gl.bindVertexArray(G.empty);
+        for (const v of V) { const m = v.m, H = new Float32Array(24), S = new Float32Array(6), age = fx.t - m.t0; m.holes.filter(h => fx.t - h.t < 2.2).slice(-6).forEach((h, i) => { const a = fx.t - h.t; H.set([h.x, h.y, h.z, h.r * Math.min(1, 0.4 + a * 7)], i * 4); S[i] = 1 - smooth(1.2, 2.2, a); }); this.env(P.vol).set({ uVol: v.tex, uN3: fx.n3, uDep: T.dep, uInv: [T.s[0] / hf.w, T.s[1] / hf.h], uO: m.o, uS: v.s, uF: [F.x, F.y, F.z], uAU: v.up, uAD: v.dn, uTint: m.team ? [0.84, 0.9, 0.92] : [0.93, 0.88, 0.83], uH: H, uHs: S, uGrow: Math.min(1.2, age / 0.8), uFade: clamp((m.life - age) / 2.6, 0, 1) }); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 14); }
+        gl.cullFace(gl.BACK); gl.disable(gl.CULL_FACE); gl.bindFramebuffer(gl.FRAMEBUFFER, T.trans); gl.viewport(0, 0, T.w, T.h); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA); P.join.use().set({ uT: hf.t, uS: hf.s, uDep: T.dep, uDs: T.s, uHs: [hf.w, hf.h] }); G.full();
       } else { gl.bindFramebuffer(gl.FRAMEBUFFER, T.trans); gl.viewport(0, 0, T.w, T.h); gl.disable(gl.CULL_FACE); }
       const n = fx.fill(), up = k => { if (!n[k]) return; gl.bindBuffer(gl.ARRAY_BUFFER, fx.buf[k].b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, n.out[k], 0, n[k] * 12); }; for (const k of ['sa', 'sg', 'ba', 'bg']) { n[k] = Math.min(n[k], MAXP - 1); up(k); }
       const go = (p, k, add) => { if (!n[k]) return; this.env(p).set({ uDep: T.dep, uInv: inv, uR: Rt, uU: U, uAdd: add }); gl.bindVertexArray(fx.buf[k].vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n[k]); }; go(P.beam, 'ba', 0); go(P.sprite, 'sa', 0);

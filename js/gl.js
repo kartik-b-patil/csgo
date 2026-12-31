@@ -4,7 +4,12 @@
   const HEAD = '#version 300 es\nprecision highp float; precision highp int; precision highp sampler2DArray; precision highp sampler2DShadow; precision highp sampler3D;\n';
   FL.glx = canvas => {
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: false }); if (!gl) return null;
-    const G = { gl, canvas, float: !!gl.getExtension('EXT_color_buffer_float'), aniso: gl.getExtension('EXT_texture_filter_anisotropic'), timer: null }; gl.getExtension('OES_texture_float_linear');
+    const G = { gl, canvas, float: !!gl.getExtension('EXT_color_buffer_float'), aniso: gl.getExtension('EXT_texture_filter_anisotropic') }; gl.getExtension('OES_texture_float_linear');
+    /* How long the chip works on what is drawn between start and stop, in milliseconds. Known a few pictures later, and only where the browser tells. */
+    const X = gl.getExtension('EXT_disjoint_timer_query_webgl2'), wait = [], spare = []; let on = null;
+    G.start = part => { if (!X || on || wait.length > 9) return; on = { q: spare.pop() || gl.createQuery(), part }; gl.beginQuery(X.TIME_ELAPSED_EXT, on.q); };
+    G.stop = () => { if (!on) return; gl.endQuery(X.TIME_ELAPSED_EXT); wait.push(on); on = null; };
+    G.took = () => { const L = []; if (!wait.length) return L; const bad = gl.getParameter(X.GPU_DISJOINT_EXT); while (wait.length && gl.getQueryParameter(wait[0].q, gl.QUERY_RESULT_AVAILABLE)) { const { q, part } = wait.shift(); if (!bad) L.push({ part, ms: gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6 }); spare.push(q); } return L; };
     const empty = gl.createVertexArray();
     G.program = (vs, fs, defs = {}) => {
       const d = Object.entries(defs).filter(e => e[1] !== false && e[1] != null).map(([k, v]) => `#define ${k} ${v === true ? 1 : v}\n`).join(''), p = gl.createProgram();

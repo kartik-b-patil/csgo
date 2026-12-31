@@ -94,6 +94,7 @@ Keys, sensitivity, crosshair, picture quality and sound can be changed in Settin
 | `js/bots.js` | Bot aim, movement, buying and squad plans |
 | `js/mapkit.js`, `js/maps/` | The map builder and the maps |
 | `js/gl.js`, `js/textures.js`, `js/art.js`, `js/bake.js`, `js/render.js` | WebGL2 drawing, generated textures and baked light |
+| `js/pace.js` | Keeps the game at 60 pictures a second: draws them a little smaller while the graphics chip has too much to do |
 | `js/models.js`, `js/heads.js`, `js/actors.js`, `js/fx.js` | Weapon and character models, faces and hair, animation, smoke and fire |
 | `js/audio.js` | Every sound, made in code |
 | `js/ui.js`, `js/main.js` | Menus, heads-up display, input and the main loop |
@@ -104,9 +105,9 @@ Keys, sensitivity, crosshair, picture quality and sound can be changed in Settin
 | `js/chat.js` | Writing to your squad during an online match |
 | `js/wire.js`, `js/mirror.js` | The messages of an online match, and the browser's copy of it |
 | `server.js`, `server/` | The server: files, sign-in, characters, rooms and the matches, which run on the game's own rules |
-| `tests/` | Tests for the server: `npm test` |
+| `tests/` | Tests for the server, the shots and the picture rate: `npm test` |
 
-In an online match the server decides everything: browsers only send which keys are pressed. Your own movement and shots are shown at once and corrected if the server disagrees, and a shot is judged by what the shooter saw, up to half a second ago. Bots take notice of you only when your screen shows them too. So a slow line costs you little, as long as it loses few messages: each lost one holds up those behind it.
+In an online match the server decides everything: browsers only send which keys are pressed. Your own movement and shots are shown at once and corrected if the server disagrees, and a shot is judged by what the shooter saw, up to about half a second ago. The server works that out from the updates that had reached the shooter's screen, with the same code that draws it (`pose` in `js/sim.js`). Bots take notice of you only when your screen shows them too. So a slow line costs you little. A line that loses messages does not cost you shots either, but each lost message holds up those behind it, and the others may walk on or stand still for a moment.
 
 ## Deploy
 

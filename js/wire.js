@@ -8,7 +8,7 @@
   const PHASES = ['wait', 'freeze', 'live', 'planted', 'over', 'end'], KEEPER = ['held', 'follow', 'wait', 'safe', 'dead'], ACTS = ['', 'plant', 'cut', 'free'];
   const KEYS = ['jump', 'duck', 'walk', 'fire', 'alt', 'reload', 'use'], ASKS = ['buy', 'drop', 'cycle', 'take', 'order'], ORDERS = ['follow', 'plan', 'stay', 0, 1];
   const INPUT = 1, UPDATE = 2, NONE = 255;
-  const REACH = 32; // how far back a shot is judged at most, in steps: half a second
+  const REACH = 32; // how far behind the match a screen shows the others at most, in steps: half a second
 
   /* ---------- writing and reading bytes ---------- */
   class Pen {
@@ -47,18 +47,18 @@
   const wish = (k, v) => (k === 'buy' ? GOODS[v] : k === 'order' ? ORDERS[v] : k === 'cycle' ? (v ? 1 : -1) : v);
   const putInput = (o, c) => {
     let b = c.asks ? 128 : 0; KEYS.forEach((k, i) => { if (c[k]) b |= 1 << i; });
-    o.u32(c.seq).u32(c.view).u8(c.life).u8(b).i8(Math.round(c.f * 127)).i8(Math.round(c.s * 127)).f32(c.yaw).f32(c.pitch).u8(Math.max(0, SLOTS.indexOf(c.slot)));
+    o.u32(c.seq).u32(c.view).i8(clamp(c.lead || 0, -127, 127)).u8(c.life).u8(b).i8(Math.round(c.f * 127)).i8(Math.round(c.s * 127)).f32(c.yaw).f32(c.pitch).u8(Math.max(0, SLOTS.indexOf(c.slot)) | clamp(c.late || 0, 0, 7) << 4);
     if (c.asks) { o.u8(c.asks.length); for (const [k, v] of c.asks) o.u8(ASKS.indexOf(k)).u8(goal(k, v)); }
   };
   const getInput = r => {
-    const c = { seq: r.u32(), view: r.u32(), life: r.u8() }, b = r.u8(); KEYS.forEach((k, i) => { c[k] = b >> i & 1; });
-    c.f = clamp(r.i8() / 127, -1, 1); c.s = clamp(r.i8() / 127, -1, 1); c.yaw = r.f32(); c.pitch = r.f32(); c.slot = SLOTS[r.u8()] || 0;
+    const c = { seq: r.u32(), view: r.u32(), lead: r.i8(), life: r.u8() }, b = r.u8(); KEYS.forEach((k, i) => { c[k] = b >> i & 1; });
+    c.f = clamp(r.i8() / 127, -1, 1); c.s = clamp(r.i8() / 127, -1, 1); c.yaw = r.f32(); c.pitch = r.f32(); const q = r.u8(); c.slot = SLOTS[q & 15] || 0; c.late = q >> 4 & 7;
     if (!Number.isFinite(c.yaw)) c.yaw = 0; if (!Number.isFinite(c.pitch)) c.pitch = 0;
     c.seed = Math.imul(c.seq, 2654435761) >>> 0 || 1; // the dice for shots fired in this step
     if (b & 128) { c.asks = []; for (let n = r.u8(); n > 0; n--) { const k = ASKS[r.u8()], v = wish(k, r.u8()); if (k && v !== undefined) c.asks.push([k, v]); } }
     return c;
   };
-  const packInputs = L => { const o = new Pen(2 + L.reduce((n, c) => n + 21 + (c.asks ? 1 + c.asks.length * 2 : 0), 0)); o.u8(INPUT).u8(L.length); for (const c of L) putInput(o, c); return o.a; };
+  const packInputs = L => { const o = new Pen(2 + L.reduce((n, c) => n + 22 + (c.asks ? 1 + c.asks.length * 2 : 0), 0)); o.u8(INPUT).u8(L.length); for (const c of L) putInput(o, c); return o.a; };
   const readInputs = b => { const r = new Reader(b), L = []; if (r.u8() !== INPUT) return L; for (let n = r.u8(); n > 0; n--) L.push(getInput(r)); return L; };
   /* An input exactly as the server will read it, so the browser's guess starts from the same numbers. */
   const scrap = new Pen(1024), settle = c => { scrap.i = 0; putInput(scrap, c); return getInput(new Reader(scrap.a)); };
@@ -71,7 +71,7 @@
       const it = p.item, a = p.act ? ACTS.indexOf(p.act.kind) : 0;
       o.u16((p.alive ? 1 : 0) | (p.ground ? 2 : 0) | p.scope << 2 | (p.pin ? 16 : 0) | (p.reloadEnd ? 32 : 0) | a << 6 | (p.inv[5] ? 256 : 0) | (seen(s, p) ? 512 : 0) | (p.bot && !p.person ? 1024 : 0));
       o.u8(p.net ? p.net.owed : 0).at(p).turn(p.yaw).i16(Math.round(p.pitch * 20000)).speed(p.vx).speed(p.vy).speed(p.vz).u8(clamp(Math.ceil(p.hp), 0, 255));
-      o.u8(it ? GUN[it.w.id] : NONE).u8(Math.round(p.duck * 255)).u8(Math.min(255, p.shots)).u8(it ? Math.min(255, it.ammo) : 0);
+      o.u8(it ? GUN[it.w.id] : NONE).u8(Math.round(p.duck * 255)).u8(Math.round(p.gait * 255)).u8(Math.min(255, p.shots)).u8(it ? Math.min(255, it.ammo) : 0);
     }
     o.u8(s.keepers.length); for (const k of s.keepers) o.u8(KEEPER.indexOf(k.state)).u8(k.lead ? k.lead.id : NONE).at(k).turn(k.yaw).speed(k.vx).speed(k.vz);
     o.u8(s.shells.length); for (const q of s.shells) o.u16(q.id & 65535).u8(GUN[q.w.id]).u8(q.rest ? 1 : 0).at(q);
@@ -80,7 +80,7 @@
     r.u8(); const u = { n: r.u32(), t: r.f64(), phase: PHASES[r.u8()], phaseEnd: r.f64(), liveT: r.f64(), P: [], K: [], S: [] };
     for (let i = r.u8(); i > 0; i--) {
       const b = r.u16(), n = u.n - r.u8(), p = r.at({ n, at: u.n, alive: !!(b & 1), ground: !!(b & 2), scope: b >> 2 & 3, pin: !!(b & 16), loading: !!(b & 32), act: ACTS[b >> 6 & 3], charge: !!(b & 256), seen: !!(b & 512), bot: !!(b & 1024) });
-      p.yaw = r.turn(); p.pitch = r.i16() / 20000; p.vx = r.speed(); p.vy = r.speed(); p.vz = r.speed(); p.hp = r.u8(); p.w = W[GUNS[r.u8()]] || null; p.duck = r.u8() / 255; p.shots = r.u8(); p.ammo = r.u8(); u.P.push(p);
+      p.yaw = r.turn(); p.pitch = r.i16() / 20000; p.vx = r.speed(); p.vy = r.speed(); p.vz = r.speed(); p.hp = r.u8(); p.w = W[GUNS[r.u8()]] || null; p.duck = r.u8() / 255; p.gait = r.u8() / 255; p.shots = r.u8(); p.ammo = r.u8(); u.P.push(p);
     }
     for (let n = r.u8(); n > 0; n--) { const k = { state: KEEPER[r.u8()], lead: r.u8() }; r.at(k); k.yaw = r.turn(); k.vx = r.speed(); k.vz = r.speed(); u.K.push(k); }
     for (let n = r.u8(); n > 0; n--) u.S.push(r.at({ id: r.u16(), w: W[GUNS[r.u8()]], rest: !!r.u8() }));
@@ -88,7 +88,7 @@
   };
 
   /* ---------- a person's own body, in full, so their browser can carry on from it ---------- */
-  const EXACT = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'duck', 'landT', 'landSlow', 'slow', 'slowT', 'scopeT', 'next', 'step', 'ready', 'reloadEnd', 'reloadT', 'shots', 'shotT', 'bloom', 'spawnT', 'auto', 'armor', 'flashT', 'flash0', 'flashA'];
+  const EXACT = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'duck', 'landT', 'landSlow', 'slow', 'slowT', 'scopeT', 'next', 'step', 'ready', 'reloadEnd', 'reloadT', 'click', 'shots', 'shotT', 'bloom', 'spawnT', 'auto', 'armor', 'flashT', 'flash0', 'flashA'];
   const HELD = ['fire', 'alt', 'jump', 'use'], SHARED = ['spawnT', 'flashT', 'flash0']; // these three count in the time of the match
   const putOwn = (o, s, h) => {
     const p = h.body, a = p.act, n = p.pin, was = p.was; o.u32(h.ack).u8(h.life).u8(h.owed).u8(p.id); for (const k of EXACT) o.f64((p[k] || 0) - (SHARED.includes(k) ? h.owed * DT : 0));
